@@ -2,7 +2,7 @@
   "name": "bambu-printer-statusbar",
   "displayName": "Bambu Lab 3D Studio & Status Bar",
   "description": "All-in-one Bambu Lab 3D print extension for Antigravity IDE / VS Code: real-time LAN & Cloud Status Bar, integrated 3D Mesh Viewer (.stl/.3mf/.obj/.ply/.glb), and 1-click Slice & Print.",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "publisher": "local",
   "repository": {
     "type": "git",

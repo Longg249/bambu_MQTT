@@ -315,6 +315,19 @@ async function runSliceFlow(uriArg, context, client, { autoProceedToPrint = fals
   const baseNoExt = path.basename(inputPath).replace(/\.(stl|gcode\.3mf|3mf)$/i, '');
   const outputPath = path.join(path.dirname(inputPath), `${baseNoExt}.gcode.3mf`);
 
+  // Match live loaded spool color (from printer vt_tray / matching AMS tray / BambuStudio.conf)
+  let detectedFilamentColor = '';
+  if (snap && Array.isArray(snap.amsTrays) && snap.amsTrays.length > 0) {
+    const matchingTray = snap.amsTrays.find(
+      (t) => t.type && filaPick.name.toLowerCase().includes(String(t.type).toLowerCase()),
+    ) || snap.amsTrays[0];
+    if (matchingTray && matchingTray.color) detectedFilamentColor = matchingTray.color;
+  } else if (snap && snap.filament && snap.filament.color) {
+    detectedFilamentColor = snap.filament.color;
+  } else if (studioPresets && studioPresets.filamentColor) {
+    detectedFilamentColor = studioPresets.filamentColor;
+  }
+
   let sliceResult;
   try {
     sliceResult = await vscode.window.withProgress(
@@ -330,6 +343,7 @@ async function runSliceFlow(uriArg, context, client, { autoProceedToPrint = fals
         machineLeaf: profiles.machine,
         processLeaf: procPick.name,
         filamentLeaf: filaPick.name,
+        filamentColor: detectedFilamentColor,
         bedTypeName: bedOption.slicerName,
         nozzleType,
         nozzleVolumeType,

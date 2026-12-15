@@ -77,6 +77,9 @@ function readBambuStudioPresets() {
       machine: conf?.presets?.machine || '',
       process: conf?.presets?.process || '',
       filament: Array.isArray(conf?.presets?.filaments) ? (conf.presets.filaments[0] || '') : '',
+      filamentColor: typeof conf?.presets?.filament_colors === 'string'
+        ? conf.presets.filament_colors.split(';')[0].trim()
+        : '',
       bedType: conf?.user_bed_type_list && conf?.presets?.machine
         ? (conf.user_bed_type_list[conf.presets.machine] || '')
         : '',
@@ -355,12 +358,20 @@ function normalizeForCli(flat, kind, leafName) {
   flat.from = 'User';
 }
 
+function normalizeHexColor(raw) {
+  const s = String(raw || '').trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(s)) return `#${s.toUpperCase()}`;
+  if (/^[0-9a-fA-F]{8}$/.test(s)) return `#${s.slice(0, 6).toUpperCase()}`;
+  return '';
+}
+
 function prepareFlattenedCliBundle({
   profilesRoot,
   slicerKind = 'bambustudio',
   machineLeaf,
   processLeaf,
   filamentLeaf,
+  filamentColor = '',
   bedTypeName = 'Textured PEI Plate',
   nozzleType = '',
   nozzleVolumeType = 'Standard',
@@ -375,10 +386,14 @@ function prepareFlattenedCliBundle({
   const processFlat = flattenByName(processLeaf, index);
   const filamentFlat = flattenByName(filamentLeaf, index);
 
-  // Apply BBL model bed metadata if missing
+  // Apply BBL model bed metadata + capture official printer model_id (e.g. N2S for A1)
+  let printerModelId = '';
   if (typeof machineFlat.printer_model === 'string') {
     const modelEntry = index.get(machineFlat.printer_model);
     if (modelEntry && modelEntry.data) {
+      if (typeof modelEntry.data.model_id === 'string' && modelEntry.data.model_id.trim()) {
+        printerModelId = modelEntry.data.model_id.trim();
+      }
       for (const k of ['default_bed_type', 'image_bed_type', 'not_support_bed_type']) {
         if (!(k in machineFlat) && k in modelEntry.data) {
           machineFlat[k] = modelEntry.data[k];
@@ -399,14 +414,20 @@ function prepareFlattenedCliBundle({
   }
 
   if (nozzleType) {
-    machineFlat.nozzle_type = nozzleType;
+    machineFlat.nozzle_type = Array.isArray(machineFlat.nozzle_type) && machineFlat.nozzle_type.length > 0
+      ? machineFlat.nozzle_type.map(() => nozzleType)
+      : nozzleType;
   }
 
   applyCliConfigOverlay(machineFlat, profilesRoot);
 
-  // Ensure filament colour is present (avoids CLI crash on empty colour vector)
-  if (!Array.isArray(filamentFlat.filament_colour) || !filamentFlat.filament_colour[0]) {
-    filamentFlat.filament_colour = ['#00AE42'];
+  // Match loaded spool color from live printer / BambuStudio.conf (avoids color mismatch in Print dialog)
+  const normalizedColor = normalizeHexColor(filamentColor);
+  if (normalizedColor) {
+    filamentFlat.filament_colour = [normalizedColor];
+  } else if (!Array.isArray(filamentFlat.filament_colour) || !filamentFlat.filament_colour[0]) {
+    const studioColor = normalizeHexColor(readBambuStudioPresets()?.filamentColor);
+    filamentFlat.filament_colour = [studioColor || '#00AE42'];
   }
 
   // Ensure compatible_printers includes our machineLeaf
@@ -443,7 +464,137 @@ function prepareFlattenedCliBundle({
   fs.writeFileSync(processPath, JSON.stringify(processFlat, null, 2), 'utf8');
   fs.writeFileSync(filamentPath, JSON.stringify(filamentFlat, null, 2), 'utf8');
 
-  return { machinePath, processPath, filamentPath };
+  return { machinePath, processPath, filamentPath, printerModelId };
+}
+
+// --- CRC-32 & Minimal ZIP Entry Patcher (fills empty printer_model_id from CLI output) ---
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let j = 0; j < 8; j++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Replaces a single text entry inside a standard 3MF ZIP archive while preserving all other entries
+ * (including plate G-code bytes & MD5) verbatim.
+ */
+function patchZipTextEntry(filePath, targetEntryName, transformFn) {
+  const buf = fs.readFileSync(filePath);
+  const minEocd = Math.max(0, buf.length - 65557);
+  let eocdPos = -1;
+  for (let i = buf.length - 22; i >= minEocd; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocdPos = i;
+      break;
+    }
+  }
+  if (eocdPos < 0) return false;
+
+  const totalEntries = buf.readUInt16LE(eocdPos + 10);
+  const cdOffset = buf.readUInt32LE(eocdPos + 16);
+  const items = [];
+  let pos = cdOffset;
+  let foundTarget = false;
+
+  for (let i = 0; i < totalEntries && pos + 46 <= buf.length; i++) {
+    if (buf.readUInt32LE(pos) !== 0x02014b50) return false;
+    const method = buf.readUInt16LE(pos + 10);
+    const crc = buf.readUInt32LE(pos + 16);
+    const compSize = buf.readUInt32LE(pos + 20);
+    const uncompSize = buf.readUInt32LE(pos + 24);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const lho = buf.readUInt32LE(pos + 42);
+    const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+    const cdRec = Buffer.from(buf.subarray(pos, pos + 46 + nameLen + extraLen + commentLen));
+    pos += cdRec.length;
+
+    if (lho + 30 > buf.length || buf.readUInt32LE(lho) !== 0x04034b50) return false;
+    const lNameLen = buf.readUInt16LE(lho + 26);
+    const lExtraLen = buf.readUInt16LE(lho + 28);
+    const localHeader = Buffer.from(buf.subarray(lho, lho + 30 + lNameLen + lExtraLen));
+    const dataStart = lho + localHeader.length;
+    let rawData = buf.subarray(dataStart, dataStart + compSize);
+
+    if (name === targetEntryName && (method === 0 || method === 8)) {
+      const currentText = (method === 8 ? zlib.inflateRawSync(rawData) : rawData).toString('utf8');
+      const updatedText = transformFn(currentText);
+      if (updatedText === null || updatedText === currentText) {
+        return false;
+      }
+      const uncompBuf = Buffer.from(updatedText, 'utf8');
+      const newCompBuf = method === 8 ? zlib.deflateRawSync(uncompBuf) : uncompBuf;
+      const newCrc = crc32(uncompBuf);
+
+      // Clear bit 3 (data descriptor) if set, since we write exact sizes & CRC directly
+      localHeader.writeUInt16LE(localHeader.readUInt16LE(6) & ~0x0008, 6);
+      localHeader.writeUInt32LE(newCrc, 14);
+      localHeader.writeUInt32LE(newCompBuf.length, 18);
+      localHeader.writeUInt32LE(uncompBuf.length, 22);
+
+      cdRec.writeUInt16LE(cdRec.readUInt16LE(8) & ~0x0008, 8);
+      cdRec.writeUInt32LE(newCrc, 16);
+      cdRec.writeUInt32LE(newCompBuf.length, 20);
+      cdRec.writeUInt32LE(uncompBuf.length, 24);
+
+      rawData = newCompBuf;
+      foundTarget = true;
+    } else {
+      // Preserve optional 12/16-byte data descriptor if bit 3 is set on untouched entries
+      const gpFlag = localHeader.readUInt16LE(6);
+      if (gpFlag & 0x0008) {
+        const afterData = dataStart + compSize;
+        const hasSig = afterData + 16 <= buf.length && buf.readUInt32LE(afterData) === 0x08074b50;
+        const ddLen = hasSig ? 16 : 12;
+        rawData = buf.subarray(dataStart, dataStart + compSize + ddLen);
+      }
+    }
+
+    items.push({ localHeader, rawData, cdRec, crc, compSize, uncompSize });
+  }
+
+  if (!foundTarget) return false;
+
+  const outChunks = [];
+  let offset = 0;
+  for (const it of items) {
+    it.cdRec.writeUInt32LE(offset, 42);
+    outChunks.push(it.localHeader, it.rawData);
+    offset += it.localHeader.length + it.rawData.length;
+  }
+
+  const newCdOffset = offset;
+  let newCdSize = 0;
+  for (const it of items) {
+    outChunks.push(it.cdRec);
+    newCdSize += it.cdRec.length;
+  }
+
+  const eocd = Buffer.from(buf.subarray(eocdPos));
+  eocd.writeUInt32LE(newCdSize, 12);
+  eocd.writeUInt32LE(newCdOffset, 16);
+  outChunks.push(eocd);
+
+  const tmpPath = `${filePath}.tmp`;
+  fs.writeFileSync(tmpPath, Buffer.concat(outChunks));
+  fs.renameSync(tmpPath, filePath);
+  return true;
 }
 
 /**
@@ -456,6 +607,7 @@ async function sliceModelFile({
   machineLeaf,
   processLeaf,
   filamentLeaf,
+  filamentColor = '',
   bedTypeName = 'Textured PEI Plate',
   nozzleType = '',
   nozzleVolumeType = 'Standard',
@@ -485,6 +637,7 @@ async function sliceModelFile({
       machineLeaf,
       processLeaf,
       filamentLeaf,
+      filamentColor,
       bedTypeName,
       nozzleType,
       nozzleVolumeType,
@@ -534,6 +687,22 @@ async function sliceModelFile({
     if (result.code !== 0 || !fs.existsSync(absOutput)) {
       const tail = (result.stderr || result.stdout || '').trim().split(/\r?\n/).slice(-8).join('\n');
       throw new Error(`${slicer.displayName} slice thất bại (exit ${result.code})${tail ? `:\n${tail}` : ''}`);
+    }
+
+    // Bambu Studio CLI leaves <metadata key="printer_model_id" value=""/> empty,
+    // which causes the GUI Print Plate dialog to show a red (!) filament grouping warning.
+    if (bundle.printerModelId) {
+      try {
+        patchZipTextEntry(absOutput, 'Metadata/slice_info.config', (xml) => {
+          if (!/<metadata\s+key="printer_model_id"\s+value=""\s*\/>/i.test(xml)) return null;
+          return xml.replace(
+            /<metadata\s+key="printer_model_id"\s+value=""\s*\/>/gi,
+            `<metadata key="printer_model_id" value="${bundle.printerModelId}"/>`,
+          );
+        });
+      } catch {
+        // Non-fatal: keep original CLI output if patching fails
+      }
     }
 
     const inspection = inspect3mfFile(absOutput);

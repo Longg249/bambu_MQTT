@@ -78,16 +78,16 @@ Sợi nhựa:   PETG (Cuộn ngoài)
 
 ### Cách 1: Cài trực tiếp từ file `.vsix` *(Khuyên dùng)*
 
-Tải file `bambu-printer-statusbar-2.0.0.vsix` tại trang [Releases mới nhất](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy:
+Tải file `bambu-printer-statusbar-2.0.1.vsix` tại trang [Releases mới nhất](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy:
 
 **Antigravity IDE (Windows PowerShell):**
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-2.0.0.vsix --force
+& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-2.0.1.vsix --force
 ```
 
 **VS Code:**
 ```bash
-code --install-extension bambu-printer-statusbar-2.0.0.vsix --force
+code --install-extension bambu-printer-statusbar-2.0.1.vsix --force
 ```
 
 ### Cách 2: Tự build & cài từ mã nguồn
