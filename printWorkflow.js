@@ -102,6 +102,36 @@ function getSlicerOrNotify() {
   return slicer;
 }
 
+function isBambuConnectInstalled() {
+  if (process.platform === 'darwin') {
+    return fs.existsSync('/Applications/Bambu Connect.app');
+  }
+  if (process.platform === 'win32') {
+    const localApp = process.env.LOCALAPPDATA || '';
+    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    return [
+      path.join(localApp, 'Programs', 'bambu-connect', 'Bambu Connect.exe'),
+      path.join(localApp, 'Programs', 'Bambu Connect', 'Bambu Connect.exe'),
+      path.join(pf, 'Bambu Connect', 'Bambu Connect.exe'),
+    ].some((p) => p && fs.existsSync(p));
+  }
+  return false;
+}
+
+async function openFileInBambuConnect(filePath) {
+  const absPath = path.resolve(filePath);
+  const name = path.basename(absPath)
+    .replace(/\.gcode\.3mf$/i, '')
+    .replace(/\.3mf$/i, '')
+    .replace(/\.gcode$/i, '')
+    .trim() || 'Bambu print';
+  const url = new URL('bambu-connect://import-file');
+  url.searchParams.set('path', absPath);
+  url.searchParams.set('name', name);
+  url.searchParams.set('version', '1.0.0');
+  await vscode.env.openExternal(vscode.Uri.parse(url.toString()));
+}
+
 function openFileInSlicerGui(slicer, filePath) {
   const child = spawn(slicer.executable, [path.resolve(filePath)], {
     detached: true,
@@ -445,12 +475,14 @@ async function runPrintFlow(uriArg, context, client, opts = {}) {
 
   // Choose print method
   const canLan = Boolean(client && client.hasLanConfig());
+  const hasBambuConnect = isBambuConnectInstalled();
+  const activeViaCloud = Boolean(client && client.activeTransport === 'cloud');
   const methods = [];
   if (canLan) {
     methods.push(
       {
-        label: '$(rocket) Gửi & Bắt đầu in trực tiếp qua LAN (FTPS + MQTT)',
-        description: `${client.config.host} · nhanh nhất (cần LAN Only + Developer Mode nếu FW mới)`,
+        label: `$(rocket) Gửi & Bắt đầu in trực tiếp (FTPS + MQTT ${activeViaCloud ? 'Cloud' : 'LAN'})`,
+        description: `${client.config.host} · upload SD + gửi lệnh in qua ${activeViaCloud ? 'Bambu Cloud' : 'LAN'}`,
         detail: `${fileName} — ${summary}`,
         action: 'lan_print',
       },
@@ -461,6 +493,14 @@ async function runPrintFlow(uriArg, context, client, opts = {}) {
         action: 'lan_upload',
       },
     );
+  }
+  if (hasBambuConnect) {
+    methods.push({
+      label: '$(send) Gửi sang Bambu Connect (Chính chủ — giữ Bambu Handy/Cloud)',
+      description: 'Mở thẳng hộp thoại gửi in nhẹ của Bambu Connect, không cần Developer Mode',
+      detail: `${fileName} — ${summary}`,
+      action: 'bambu_connect',
+    });
   }
   if (slicer) {
     methods.push({
@@ -485,6 +525,10 @@ async function runPrintFlow(uriArg, context, client, opts = {}) {
 
   if (methodPick.action === 'open_slicer') {
     openFileInSlicerGui(slicer, filePath);
+    return true;
+  }
+  if (methodPick.action === 'bambu_connect') {
+    await openFileInBambuConnect(filePath);
     return true;
   }
 
@@ -625,10 +669,10 @@ async function runPrintFlow(uriArg, context, client, opts = {}) {
     return false;
   }
 
-  // Step B: Dispatch MQTT project_file command & monitor confirmation / firmware auth rejection
-  if (!client.connected || client.activeTransport !== 'lan') {
+  // Step B: Dispatch MQTT project_file command (works over active LAN or Bambu Cloud MQTT)
+  if (!client.connected) {
     void vscode.window.showWarningMessage(
-      `File đã upload lên SD (${target.remoteUploadPath}), nhưng kết nối MQTT LAN chưa sẵn sàng. Bạn có thể bấm In trực tiếp trên màn hình máy in.`,
+      `File đã upload lên SD (${target.remoteUploadPath}), nhưng kết nối MQTT chưa sẵn sàng. Bạn có thể bấm In trực tiếp trên màn hình máy in.`,
     );
     return false;
   }
@@ -653,10 +697,11 @@ async function runPrintFlow(uriArg, context, client, opts = {}) {
   }
 
   // Monitor up to 10s for print start vs HMS 0500-0500-0001-0007 auth rejection
+  const viaLabel = client.activeTransport === 'cloud' ? 'Bambu Cloud' : 'LAN';
   const outcome = await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
-      title: `Đang chờ máy in Bambu Lab ${formatModelLabel(client.config.model)} nhận lệnh in...`,
+      title: `Đang chờ máy in Bambu Lab ${formatModelLabel(client.config.model)} nhận lệnh in (${viaLabel})...`,
       cancellable: false,
     },
     () => new Promise((resolve) => {
@@ -679,25 +724,32 @@ async function runPrintFlow(uriArg, context, client, opts = {}) {
 
   if (outcome.status === 'started') {
     void vscode.window.showInformationMessage(
-      `Máy in đã nhận lệnh và bắt đầu in: ${target.remoteFileName}!`,
+      `Máy in đã nhận lệnh (${viaLabel}) và bắt đầu in: ${target.remoteFileName}!`,
     );
     return true;
   }
 
   if (outcome.status === 'auth_rejected') {
-    const btns = slicer ? [`Mở trong ${slicer.displayName}`] : [];
+    const btns = [];
+    if (hasBambuConnect) btns.push('Mở bằng Bambu Connect');
+    if (slicer) btns.push(`Mở trong ${slicer.displayName}`);
+    btns.push('Xoá cảnh báo HMS');
     const pick = await vscode.window.showWarningMessage(
-      `Firmware máy in từ chối lệnh in từ bên thứ 3 (HMS 0500-0500-0001-0007 — chưa bật LAN Only + Developer Mode). File "${target.remoteFileName}" ĐÃ được upload sẵn vào thẻ nhớ SD — bạn có thể bấm In ngay trên màn hình máy in hoặc mở bằng Bambu Studio.`,
+      `Firmware máy in từ chối lệnh in MQTT từ bên thứ 3 (HMS 0500-0500-0001-0007). File "${target.remoteFileName}" ĐÃ upload sẵn vào thẻ nhớ SD — bạn có thể bấm In trên màn hình máy in hoặc gửi qua Bambu Studio / Bambu Connect.`,
       ...btns,
     );
-    if (pick && slicer) {
+    if (pick === 'Mở bằng Bambu Connect') {
+      await openFileInBambuConnect(filePath);
+    } else if (pick === 'Xoá cảnh báo HMS') {
+      await runClearHms(client);
+    } else if (pick && slicer) {
       openFileInSlicerGui(slicer, filePath);
     }
     return false;
   }
 
   void vscode.window.showInformationMessage(
-    `Đã upload và gửi lệnh in "${target.remoteFileName}" tới máy in. Theo dõi tiến độ trực tiếp trên thanh Status Bar bên dưới!`,
+    `Đã upload và gửi lệnh in "${target.remoteFileName}" qua ${viaLabel}. Theo dõi tiến độ trực tiếp trên thanh Status Bar!`,
   );
   return true;
 }
@@ -744,9 +796,24 @@ async function runPrinterControl(action, client) {
   }
 }
 
+async function runClearHms(client) {
+  if (!client || !client.connected) {
+    void vscode.window.showErrorMessage('Máy in chưa kết nối.');
+    return;
+  }
+  try {
+    client.publishCommand({ print: { sequence_id: '0', command: 'clean_print_error' } });
+    client.requestPushAll();
+    void vscode.window.showInformationMessage('Đã gửi lệnh xoá cảnh báo HMS (clean_print_error) tới máy in.');
+  } catch (err) {
+    void vscode.window.showErrorMessage(`Không xoá được cảnh báo HMS: ${err.message}`);
+  }
+}
+
 module.exports = {
   runSliceFlow,
   runPrintFlow,
   runOpenInSlicer,
   runPrinterControl,
+  runClearHms,
 };

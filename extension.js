@@ -18,6 +18,7 @@ const {
   runPrintFlow,
   runOpenInSlicer,
   runPrinterControl,
+  runClearHms,
 } = require('./printWorkflow');
 const { registerMeshViewer, VIEW_TYPE: MESH_VIEW_TYPE } = require('./meshViewer');
 const { normalizeRegion, getRegionInfo } = require('./bambuCloud');
@@ -472,6 +473,10 @@ function activate(context) {
       await runOpenInSlicer(uri);
     }),
 
+    vscode.commands.registerCommand('bambuStatus.clearHms', async () => {
+      await runClearHms(client);
+    }),
+
     vscode.commands.registerCommand('bambuStatus.setupWizard', async () => {
       await runSetupWizard(context, {
         onSaved: (saved, newCloudSession) => {
@@ -674,6 +679,9 @@ function activate(context) {
               { label: '$(debug-stop) Hủy bản in (Stop)', action: 'stop' },
             ]
           : []),
+        ...(snap && snap.connected && (snap.printError || (snap.hms && snap.hms.length > 0))
+          ? [{ label: '$(clear-all) Xoá cảnh báo HMS / lỗi in trên máy', description: 'Gửi lệnh clean_print_error', action: 'clearHms' }]
+          : []),
         { label: '$(refresh) Làm mới ngay (pushall)', description: 'Cập nhật tức thì (0 token)', action: 'refresh' },
         {
           label: `$(arrow-swap) Chế độ kết nối: ${modeLabel(snap?.connectionMode || 'auto')}`,
@@ -714,6 +722,8 @@ function activate(context) {
         await vscode.commands.executeCommand('bambuStatus.printFile');
       } else if (picked?.action === 'pause' || picked?.action === 'resume' || picked?.action === 'stop') {
         await runPrinterControl(picked.action, client);
+      } else if (picked?.action === 'clearHms') {
+        await runClearHms(client);
       } else if (picked?.action === 'refresh') {
         await vscode.commands.executeCommand('bambuStatus.refresh');
       } else if (picked?.action === 'switchMode') {
