@@ -36,24 +36,26 @@ bambu-statusbar/
 
 ## Cài đặt & Đóng gói
 
-### Cài nhanh vào Antigravity IDE (Windows PowerShell)
+### 1. Cài trực tiếp từ file `.vsix` (Nhanh nhất)
+
+Tải `bambu-printer-statusbar-1.0.0.vsix` tại mục [Releases](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy lệnh:
+
+**Antigravity IDE (Windows PowerShell):**
+```powershell
+& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-1.0.0.vsix --force
+```
+
+**VS Code:**
+```bash
+code --install-extension bambu-printer-statusbar-1.0.0.vsix --force
+```
+
+### 2. Tự build & cài từ mã nguồn (Windows PowerShell)
 
 ```powershell
+git clone https://github.com/Longg249/bambu_MQTT.git
+cd bambu_MQTT
 .\install-antigravity.ps1
-```
-
-Hoặc cài thủ công từ file `.vsix`:
-
-```powershell
-.\package-vsix.ps1
-& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension .\bambu-printer-statusbar-1.0.0.vsix --force
-```
-
-### Cài trên VS Code
-
-```powershell
-.\package-vsix.ps1
-code --install-extension .\bambu-printer-statusbar-1.0.0.vsix --force
 ```
 
 > Sau khi cài, bấm **`Ctrl+Shift+P`** → chọn **`Developer: Reload Window`** để thanh trạng thái hiển thị ngay.
