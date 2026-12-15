@@ -13,6 +13,12 @@ const {
   runCloudLoginFlow,
   runSetupWizard,
 } = require('./setupWizard');
+const {
+  runSliceFlow,
+  runPrintFlow,
+  runOpenInSlicer,
+  runPrinterControl,
+} = require('./printWorkflow');
 const { normalizeRegion, getRegionInfo } = require('./bambuCloud');
 
 function formatDurationMin(mins) {
@@ -430,6 +436,22 @@ function activate(context) {
   void initClient();
 
   context.subscriptions.push(
+    vscode.commands.registerCommand('bambuStatus.sliceFile', async (uri) => {
+      await runSliceFlow(uri, context, client, { autoProceedToPrint: false });
+    }),
+
+    vscode.commands.registerCommand('bambuStatus.sliceAndPrint', async (uri) => {
+      await runSliceFlow(uri, context, client, { autoProceedToPrint: true });
+    }),
+
+    vscode.commands.registerCommand('bambuStatus.printFile', async (uri) => {
+      await runPrintFlow(uri, context, client);
+    }),
+
+    vscode.commands.registerCommand('bambuStatus.openInSlicer', async (uri) => {
+      await runOpenInSlicer(uri);
+    }),
+
     vscode.commands.registerCommand('bambuStatus.setupWizard', async () => {
       await runSetupWizard(context, {
         onSaved: (saved, newCloudSession) => {
@@ -616,6 +638,21 @@ function activate(context) {
       }
 
       items.push(
+        { label: '$(rocket) Slice & Gửi in file STL / 3MF...', description: 'Slice bằng Bambu Studio / OrcaSlicer rồi in ngay', action: 'sliceAndPrint' },
+        { label: '$(layers) Chỉ Slice file STL / 3MF thành .gcode.3mf...', description: 'Xuất file .gcode.3mf kèm thời gian & lượng nhựa', action: 'sliceFile' },
+        { label: '$(cloud-upload) Gửi file .3mf đã slice lên máy in...', description: 'Upload FTPS / In trực tiếp / Mở trong Slicer', action: 'printFile' },
+        ...(snap && snap.connected && snap.state === 'RUNNING'
+          ? [
+              { label: '$(debug-pause) Tạm dừng bản in (Pause)', action: 'pause' },
+              { label: '$(debug-stop) Hủy bản in (Stop)', action: 'stop' },
+            ]
+          : []),
+        ...(snap && snap.connected && snap.state === 'PAUSE'
+          ? [
+              { label: '$(play) Tiếp tục bản in (Resume)', action: 'resume' },
+              { label: '$(debug-stop) Hủy bản in (Stop)', action: 'stop' },
+            ]
+          : []),
         { label: '$(refresh) Làm mới ngay (pushall)', description: 'Cập nhật tức thì (0 token)', action: 'refresh' },
         {
           label: `$(arrow-swap) Chế độ kết nối: ${modeLabel(snap?.connectionMode || 'auto')}`,
@@ -646,7 +683,15 @@ function activate(context) {
         placeHolder: 'Chọn hành động hoặc nhấn Esc để đóng',
       });
 
-      if (picked?.action === 'refresh') {
+      if (picked?.action === 'sliceAndPrint') {
+        await vscode.commands.executeCommand('bambuStatus.sliceAndPrint');
+      } else if (picked?.action === 'sliceFile') {
+        await vscode.commands.executeCommand('bambuStatus.sliceFile');
+      } else if (picked?.action === 'printFile') {
+        await vscode.commands.executeCommand('bambuStatus.printFile');
+      } else if (picked?.action === 'pause' || picked?.action === 'resume' || picked?.action === 'stop') {
+        await runPrinterControl(picked.action, client);
+      } else if (picked?.action === 'refresh') {
         await vscode.commands.executeCommand('bambuStatus.refresh');
       } else if (picked?.action === 'switchMode') {
         await vscode.commands.executeCommand('bambuStatus.switchConnectionMode');

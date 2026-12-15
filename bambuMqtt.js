@@ -669,6 +669,22 @@ class BambuLanClient extends EventEmitter {
     }
   }
 
+  /**
+   * Publishes a JSON command to `device/<serial>/request` over the active MQTT connection.
+   */
+  publishCommand(payload) {
+    if (!this.connected || !this.socket || !this.config.serial) {
+      throw new Error('Máy in chưa kết nối MQTT — không thể gửi lệnh.');
+    }
+    const cloned = JSON.parse(JSON.stringify(payload));
+    if (cloned.print && (cloned.print.sequence_id === undefined || cloned.print.sequence_id === '0')) {
+      cloned.print.sequence_id = String(this.seqId++);
+    }
+    const topic = `device/${this.config.serial}/request`;
+    this.socket.write(buildPublishPacket(topic, cloned));
+    return cloned;
+  }
+
   getSnapshot() {
     const p = this.printState;
     const rawState = String(p.gcode_state || '').toUpperCase();

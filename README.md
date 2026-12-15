@@ -6,7 +6,7 @@
 [![AI Tokens](https://img.shields.io/badge/AI%20tokens-0-blue)](https://github.com/Longg249/bambu_MQTT)
 [![Transport](https://img.shields.io/badge/MQTT-LAN%20%2B%20Bambu%20Cloud-orange)](https://github.com/Longg249/bambu_MQTT)
 
-Theo dõi trạng thái máy in 3D **Bambu Lab** theo thời gian thực ngay trên thanh **Status Bar** dưới cùng của **Antigravity IDE** và **VS Code**.
+Theo dõi trạng thái, **slice mô hình `.stl`/`.3mf`** và **gửi in trực tiếp** tới máy in 3D **Bambu Lab** ngay trong **Antigravity IDE** và **VS Code**.
 
 Hoạt động **độc lập hoàn toàn** (không cần MCP, không cần thư viện ngoài, **0 token AI**) — tự động dùng **LAN trực tiếp** khi ở nhà và chuyển sang **Bambu Cloud** khi ra ngoài.
 
@@ -58,6 +58,11 @@ Sợi nhựa:   PETG (Cuộn ngoài)
   - Tự tải danh sách máy in gắn tài khoản khi đăng nhập **Bambu Cloud**.
   - Tự phát hiện thông số sẵn có từ `BambuStudio.conf` hoặc `~/.gemini/config/mcp_config.json` (nếu có).
   - Kiểm tra kết nối TLS MQTT thực tế trước khi lưu cấu hình.
+- **Slice & Gửi in ngay trong IDE:**
+  - Chuột phải lên bất kỳ file **`.stl`** / **`.3mf`** trong Explorer, trên tab đang mở, hoặc bấm nút **🚀 (`Slice & Gửi in ngay`)** ngay góc trên phải khi xem file 3D.
+  - Tự phát hiện **Bambu Studio / OrcaSlicer**, tự flatten chuỗi profile `BBL` (gồm cả profile cá nhân), tự gợi ý nhựa khớp với máy in đang nạp, bật nhanh Auto Tree Support / Infill và hiển thị ngay **thời gian in + số gram nhựa** sau khi slice.
+  - Hỗ trợ 3 cách gửi in: **In trực tiếp qua LAN** (Implicit FTPS cổng `990` + MQTT `project_file`, có hộp thoại xác nhận an toàn), **Chỉ upload lên thẻ nhớ SD** (bấm In trên màn hình máy in), hoặc **Mở file đã slice trong Bambu Studio** (dùng được cả với Bambu Cloud / không cần Developer Mode).
+  - Hỗ trợ điều khiển nhanh **Pause / Resume / Stop** (có hộp thoại xác nhận an toàn).
 - **Thông báo & cảnh báo:**
   - Nền vàng khi tạm dừng hoặc có cảnh báo **HMS**; nền đỏ khi phát sinh lỗi in.
   - Thông báo khi bản in **hoàn tất**, **tạm dừng** hoặc **thất bại**.
@@ -69,16 +74,16 @@ Sợi nhựa:   PETG (Cuộn ngoài)
 
 ### Cách 1: Cài trực tiếp từ file `.vsix` *(Khuyên dùng)*
 
-Tải file `bambu-printer-statusbar-1.2.0.vsix` tại trang [Releases mới nhất](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy:
+Tải file `bambu-printer-statusbar-1.3.0.vsix` tại trang [Releases mới nhất](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy:
 
 **Antigravity IDE (Windows PowerShell):**
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-1.2.0.vsix --force
+& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-1.3.0.vsix --force
 ```
 
 **VS Code:**
 ```bash
-code --install-extension bambu-printer-statusbar-1.2.0.vsix --force
+code --install-extension bambu-printer-statusbar-1.3.0.vsix --force
 ```
 
 ### Cách 2: Tự build & cài từ mã nguồn
@@ -127,6 +132,10 @@ Khi mở IDE lần đầu mà chưa có cấu hình, thanh trạng thái sẽ hi
 
 | Lệnh | Chức năng |
 | :--- | :--- |
+| `Bambu Printer: Slice & Gửi in ngay...` | Slice `.stl`/`.3mf` bằng Bambu Studio / OrcaSlicer rồi mở hộp thoại gửi in |
+| `Bambu Printer: Slice file (.stl / .3mf)` | Slice ra `.gcode.3mf` kèm báo cáo thời gian in & lượng nhựa |
+| `Bambu Printer: Gửi file .3mf lên máy in...` | Upload FTPS / In trực tiếp qua LAN / Mở trong Bambu Studio |
+| `Bambu Printer: Mở trong Bambu Studio / OrcaSlicer` | Mở nhanh file `.stl`/`.3mf` trong giao diện slicer |
 | `Bambu Printer: Setup Wizard (Cài đặt lần đầu)` | Mở trình hướng dẫn cài đặt / đổi máy in |
 | `Bambu Printer: Đăng nhập Bambu Cloud` | Đăng nhập hoặc cập nhật token Bambu Cloud |
 | `Bambu Printer: Đăng xuất Bambu Cloud` | Xoá token Bambu Cloud khỏi `SecretStorage` |
@@ -153,6 +162,11 @@ Khi mở IDE lần đầu mà chưa có cấu hình, thanh trạng thái sẽ hi
 | `bambuStatus.serial` | `""` | Số Serial máy in |
 | `bambuStatus.token` | `""` | LAN Access Code 8 ký tự |
 | `bambuStatus.model` | `""` | Mã model (`a1`, `a1mini`, `p1s`, `p1p`, `p2s`, `x1c`, `x1e`, `h2d`, `h2dpro`, `h2s`, `h2c`, `x2d`) |
+| `bambuStatus.slicerPath` | `""` | Đường dẫn tới `bambu-studio.exe` / `orca-slicer` *(để trống để tự phát hiện)* |
+| `bambuStatus.nozzleDiameter` | `"0.4"` | Đường kính đầu phun (`0.2` / `0.4` / `0.6` / `0.8`) dùng khi slice CLI |
+| `bambuStatus.nozzleType` | `""` | Chất liệu đầu phun (`stainless_steel`, `hardened_steel`, `brass`, `tungsten_carbide`) |
+| `bambuStatus.nozzleVolumeType` | `"Standard"` | Kiểu lưu lượng đầu phun (`Standard` hoặc `High Flow`) |
+| `bambuStatus.bedType` | `"textured_plate"` | Loại tấm bàn in mặc định (`textured_plate`, `hot_plate`, `supertack_plate`, `cool_plate`, `engineering_plate`) |
 
 ---
 
@@ -161,7 +175,7 @@ Khi mở IDE lần đầu mà chưa có cấu hình, thanh trạng thái sẽ hi
 - **Không lưu mật khẩu Bambu Cloud:** Mật khẩu chỉ dùng một lần để đổi lấy Access Token.
 - **Mã hoá Token Cloud:** Cloud Access Token được lưu trong **`SecretStorage`** của hệ điều hành (Windows DPAPI / macOS Keychain / Linux Secret Service) — không ghi plain-text vào `settings.json`.
 - **Xác thực TLS chuẩn cho Cloud:** Kết nối tới `us.mqtt.bambulab.com` / `cn.mqtt.bambulab.com` bật kiểm tra chứng chỉ CA (`rejectUnauthorized: true`) và SNI.
-- **Chỉ đọc trạng thái:** Extension chỉ subscribe `report` và gửi lệnh `pushall`, không bao giờ tự gửi lệnh điều khiển nhiệt độ hay bắt đầu/huỷ in.
+- **Xác nhận an toàn trước khi in:** Luôn hiển thị hộp thoại xác nhận (`modal`) đầy đủ thông số (máy in, file, thời gian, gram nhựa, đầu phun, bàn in, AMS/cuộn ngoài) trước khi gửi lệnh in, tạm dừng hoặc hủy in; tự chặn gửi lệnh mới khi máy đang bận.
 
 ---
 
@@ -178,8 +192,11 @@ Khi mở IDE lần đầu mà chưa có cấu hình, thanh trạng thái sẽ hi
 
 ```text
 bambu_MQTT/
-├── package.json            # Manifest, lệnh & khai báo Settings
-├── extension.js            # Status Bar, Tooltip, QuickPick & thông báo
+├── package.json            # Manifest, lệnh, context menus & khai báo Settings
+├── extension.js            # Status Bar, Tooltip, QuickPick & điều khiển nhanh
+├── printWorkflow.js        # Luồng Slice & Gửi in tương tác + kiểm tra an toàn
+├── bambuSlicer.js          # Tự tìm Bambu Studio/OrcaSlicer, flatten profile BBL, đọc .3mf
+├── bambuPrint.js           # Client Implicit FTPS cổng 990 (TLS reuse) + payload project_file
 ├── setupWizard.js          # Setup Wizard 4 bước & luồng đăng nhập Cloud
 ├── bambuMqtt.js            # Client TLS MQTT 3.1.1 thuần Node (LAN + Cloud + Auto failover)
 ├── bambuCloud.js           # Client Bambu Cloud REST API (auth, 2FA, danh sách máy in)

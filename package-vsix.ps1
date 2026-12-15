@@ -58,6 +58,9 @@ try {
   Add-FileEntry $zip 'extension/extension.js' (Join-Path $root 'extension.js')
   Add-FileEntry $zip 'extension/bambuMqtt.js' (Join-Path $root 'bambuMqtt.js')
   Add-FileEntry $zip 'extension/bambuCloud.js' (Join-Path $root 'bambuCloud.js')
+  Add-FileEntry $zip 'extension/bambuSlicer.js' (Join-Path $root 'bambuSlicer.js')
+  Add-FileEntry $zip 'extension/bambuPrint.js' (Join-Path $root 'bambuPrint.js')
+  Add-FileEntry $zip 'extension/printWorkflow.js' (Join-Path $root 'printWorkflow.js')
   Add-FileEntry $zip 'extension/setupWizard.js' (Join-Path $root 'setupWizard.js')
   Add-FileEntry $zip 'extension/README.md' (Join-Path $root 'README.md')
 } finally {

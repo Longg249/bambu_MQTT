@@ -2,7 +2,7 @@
   "name": "bambu-printer-statusbar",
   "displayName": "Bambu Lab Printer Status Bar",
   "description": "Display real-time Bambu Lab 3D printer status (progress, layer, ETA, nozzle/bed temps, errors) directly on the bottom Status Bar of Antigravity IDE.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "local",
   "repository": {
     "type": "git",
@@ -20,6 +20,26 @@
   "main": "./extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "bambuStatus.sliceFile",
+        "title": "Bambu Printer: Slice file (.stl / .3mf)",
+        "icon": "$(layers)"
+      },
+      {
+        "command": "bambuStatus.sliceAndPrint",
+        "title": "Bambu Printer: Slice & Gửi in ngay...",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "bambuStatus.printFile",
+        "title": "Bambu Printer: Gửi file .3mf lên máy in...",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "bambuStatus.openInSlicer",
+        "title": "Bambu Printer: Mở trong Bambu Studio / OrcaSlicer",
+        "icon": "$(window)"
+      },
       {
         "command": "bambuStatus.setupWizard",
         "title": "Bambu Printer: Setup Wizard (Cài đặt lần đầu)"
@@ -49,6 +69,59 @@
         "title": "Bambu Printer: Rediscover Printer on LAN (SSDP)"
       }
     ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "bambuStatus.sliceAndPrint",
+          "when": "resourceExtname == .stl || resourceExtname == .3mf",
+          "group": "bambu@1"
+        },
+        {
+          "command": "bambuStatus.sliceFile",
+          "when": "resourceExtname == .stl || resourceExtname == .3mf",
+          "group": "bambu@2"
+        },
+        {
+          "command": "bambuStatus.printFile",
+          "when": "resourceExtname == .3mf",
+          "group": "bambu@3"
+        },
+        {
+          "command": "bambuStatus.openInSlicer",
+          "when": "resourceExtname == .stl || resourceExtname == .3mf",
+          "group": "bambu@4"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "bambuStatus.sliceAndPrint",
+          "when": "resourceExtname == .stl || resourceExtname == .3mf",
+          "group": "navigation@100"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "bambuStatus.sliceAndPrint",
+          "when": "resourceExtname == .stl || resourceExtname == .3mf",
+          "group": "bambu@1"
+        },
+        {
+          "command": "bambuStatus.sliceFile",
+          "when": "resourceExtname == .stl || resourceExtname == .3mf",
+          "group": "bambu@2"
+        },
+        {
+          "command": "bambuStatus.printFile",
+          "when": "resourceExtname == .3mf",
+          "group": "bambu@3"
+        },
+        {
+          "command": "bambuStatus.openInSlicer",
+          "when": "resourceExtname == .stl || resourceExtname == .3mf",
+          "group": "bambu@4"
+        }
+      ]
+    },
     "configuration": {
       "title": "Bambu Lab Printer Status Bar",
       "properties": {
@@ -124,6 +197,55 @@
           "type": "string",
           "default": "",
           "description": "Override printer model code (e.g. a1, p1s, x1c; leave empty to auto-read)."
+        },
+        "bambuStatus.slicerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional full path to Bambu Studio or OrcaSlicer executable (leave empty to auto-detect)."
+        },
+        "bambuStatus.nozzleDiameter": {
+          "type": "string",
+          "enum": [
+            "0.2",
+            "0.4",
+            "0.6",
+            "0.8"
+          ],
+          "default": "0.4",
+          "description": "Installed nozzle diameter in mm used for CLI slicing profiles."
+        },
+        "bambuStatus.nozzleType": {
+          "type": "string",
+          "enum": [
+            "",
+            "stainless_steel",
+            "hardened_steel",
+            "brass",
+            "tungsten_carbide"
+          ],
+          "default": "",
+          "description": "Optional installed nozzle material for CLI slicing (leave empty for model stock default)."
+        },
+        "bambuStatus.nozzleVolumeType": {
+          "type": "string",
+          "enum": [
+            "Standard",
+            "High Flow"
+          ],
+          "default": "Standard",
+          "description": "Installed nozzle flow variant (Standard or High Flow)."
+        },
+        "bambuStatus.bedType": {
+          "type": "string",
+          "enum": [
+            "textured_plate",
+            "hot_plate",
+            "supertack_plate",
+            "cool_plate",
+            "engineering_plate"
+          ],
+          "default": "textured_plate",
+          "description": "Default build plate type used for CLI slicing and printing."
         }
       }
     }
