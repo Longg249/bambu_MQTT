@@ -1,0 +1,96 @@
+{
+  "name": "bambu-printer-statusbar",
+  "displayName": "Bambu Lab Printer Status Bar",
+  "description": "Display real-time Bambu Lab 3D printer status (progress, layer, ETA, nozzle/bed temps, errors) directly on the bottom Status Bar of Antigravity IDE.",
+  "version": "1.0.0",
+  "publisher": "local",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Longg249/bambu_MQTT.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "bambuStatus.refresh",
+        "title": "Bambu Printer: Refresh Status"
+      },
+      {
+        "command": "bambuStatus.showDetails",
+        "title": "Bambu Printer: Show Live Details"
+      },
+      {
+        "command": "bambuStatus.rediscover",
+        "title": "Bambu Printer: Rediscover Printer on LAN (SSDP)"
+      }
+    ],
+    "configuration": {
+      "title": "Bambu Lab Printer Status Bar",
+      "properties": {
+        "bambuStatus.alignment": {
+          "type": "string",
+          "enum": [
+            "right",
+            "left"
+          ],
+          "default": "right",
+          "description": "Status Bar side where the Bambu printer indicator appears."
+        },
+        "bambuStatus.priority": {
+          "type": "number",
+          "default": 999,
+          "description": "Status Bar priority (higher = further left on right side; 999 sits right beside agy-quota at 1000)."
+        },
+        "bambuStatus.showLayer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show current/total layer (e.g. L15/193) on the Status Bar while printing."
+        },
+        "bambuStatus.showTemps": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show nozzle/bed temperatures (e.g. 250°/85°) on the Status Bar."
+        },
+        "bambuStatus.notifyOnFinish": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when a running print finishes, pauses, or fails."
+        },
+        "bambuStatus.printerName": {
+          "type": "string",
+          "default": "",
+          "description": "Optional short display label (defaults to model name such as A1, or auto-detected name)."
+        },
+        "bambuStatus.host": {
+          "type": "string",
+          "default": "",
+          "description": "Override printer LAN IP (leave empty to auto-read from ~/.gemini/config/mcp_config.json)."
+        },
+        "bambuStatus.serial": {
+          "type": "string",
+          "default": "",
+          "description": "Override printer serial number (leave empty to auto-read from ~/.gemini/config/mcp_config.json)."
+        },
+        "bambuStatus.token": {
+          "type": "string",
+          "default": "",
+          "description": "Override LAN Access Code (leave empty to auto-read from ~/.gemini/config/mcp_config.json or BambuStudio.conf)."
+        },
+        "bambuStatus.model": {
+          "type": "string",
+          "default": "",
+          "description": "Override printer model code (e.g. a1, p1s, x1c; leave empty to auto-read)."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+node_modules/
+_vsix_stage/
+*.log
+.DS_Store
+Thumbs.db

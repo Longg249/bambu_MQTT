@@ -1,0 +1,76 @@
+# Bambu Lab Printer Status Bar (`bambu-printer-statusbar`)
+
+Extension thanh trạng thái dưới cùng (**Status Bar**) cho **Antigravity IDE** và **VS Code**, hiển thị trạng thái máy in 3D **Bambu Lab** theo thời gian thực qua mạng LAN — **độc lập hoàn toàn, không phụ thuộc MCP, không thư viện ngoài, 0 token AI**.
+
+---
+
+## Tính năng
+
+- **Hiển thị gọn trên Status Bar dưới cùng:**
+  - Đang in: `A1 30% · L9/193 · 34p · 240°/85°`
+  - Tự đổi biểu tượng và trạng thái: Đang in / Đang chuẩn bị / Tạm dừng / Hoàn tất / Rảnh / Offline.
+  - Tự đổi màu nền cảnh báo: nền vàng khi tạm dừng hoặc có cảnh báo HMS, nền đỏ khi lỗi in.
+- **Rê chuột lên (Tooltip chi tiết):** Tên máy in, tên file đang in, thanh tiến độ, layer hiện tại/tổng layer, giờ dự kiến hoàn tất, giai đoạn, tốc độ, nhiệt độ đầu phun & bàn in, sợi nhựa (cuộn ngoài / AMS), tín hiệu Wi-Fi & Firmware.
+- **Click vào thanh trạng thái:** Mở menu nhanh để làm mới (`pushall`), quét lại IP LAN (SSDP) hoặc mở phần cài đặt.
+- **Thông báo khi in xong / tạm dừng / lỗi** *(có thể tắt trong Settings)*.
+- **Tự động kết nối & không lưu mật khẩu trong mã nguồn:**
+  - Tự đọc `PRINTER_HOST`, `BAMBU_SERIAL`, `BAMBU_TOKEN`, `BAMBU_MODEL` từ `~/.gemini/config/mcp_config.json` (nếu có).
+  - Dự phòng tự đọc `access_code` từ `BambuStudio.conf` và tự quét lại IP qua LAN SSDP (`UDP 2021`) khi router đổi IP.
+  - Có thể ghi đè trực tiếp trong **Settings → `bambuStatus`**.
+
+---
+
+## Cấu trúc dự án
+
+```text
+bambu-statusbar/
+├── package.json            # Manifest & khai báo cấu hình extension
+├── extension.js            # Giao diện Status Bar, Tooltip, QuickPick, thông báo
+├── bambuMqtt.js            # Client TLS MQTT 3.1.1 thuần Node + SSDP + đọc cấu hình
+├── package-vsix.ps1        # Script đóng gói file .vsix (không cần vsce)
+├── install-antigravity.ps1 # Script build & cài nhanh vào Antigravity IDE
+└── README.md
+```
+
+---
+
+## Cài đặt & Đóng gói
+
+### Cài nhanh vào Antigravity IDE (Windows PowerShell)
+
+```powershell
+.\install-antigravity.ps1
+```
+
+Hoặc cài thủ công từ file `.vsix`:
+
+```powershell
+.\package-vsix.ps1
+& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension .\bambu-printer-statusbar-1.0.0.vsix --force
+```
+
+### Cài trên VS Code
+
+```powershell
+.\package-vsix.ps1
+code --install-extension .\bambu-printer-statusbar-1.0.0.vsix --force
+```
+
+> Sau khi cài, bấm **`Ctrl+Shift+P`** → chọn **`Developer: Reload Window`** để thanh trạng thái hiển thị ngay.
+
+---
+
+## Tuỳ chỉnh (`Settings` → tìm `bambuStatus`)
+
+| Tuỳ chọn | Mặc định | Mô tả |
+| :--- | :--- | :--- |
+| `bambuStatus.alignment` | `"right"` | Vị trí trên thanh Status Bar (`"right"` hoặc `"left"`) |
+| `bambuStatus.priority` | `999` | Thứ tự ưu tiên trên Status Bar (`999` nằm sát `agy-quota` ở `1000`) |
+| `bambuStatus.showLayer` | `true` | Hiện `L<hiện tại>/<tổng>` khi đang in |
+| `bambuStatus.showTemps` | `true` | Hiện nhiệt độ đầu phun/bàn in (`240°/85°`) |
+| `bambuStatus.notifyOnFinish` | `true` | Hiện thông báo khi bản in hoàn tất, tạm dừng hoặc lỗi |
+| `bambuStatus.printerName` | `""` | Nhãn ngắn tuỳ chọn trên Status Bar (để trống sẽ dùng tên model như `A1`) |
+| `bambuStatus.host` | `""` | Ghi đè IP LAN máy in (để trống để tự đọc từ `mcp_config.json` / SSDP) |
+| `bambuStatus.serial` | `""` | Ghi đè số Serial máy in |
+| `bambuStatus.token` | `""` | Ghi đè LAN Access Code |
+| `bambuStatus.model` | `""` | Ghi đè mã model (`a1`, `a1mini`, `p1s`, `x1c`, `h2d`, ...) |
