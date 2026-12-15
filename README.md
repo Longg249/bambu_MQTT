@@ -1,4 +1,4 @@
-# Bambu Lab 3D Studio & Status Bar
+# Bambu-Vscode
 
 [![Release](https://img.shields.io/github/v/release/Longg249/bambu_MQTT?label=release&color=2ea44f)](https://github.com/Longg249/bambu_MQTT/releases/latest)
 [![Platform](https://img.shields.io/badge/IDE-Antigravity%20%7C%20VS%20Code-007acc)](https://github.com/Longg249/bambu_MQTT)
