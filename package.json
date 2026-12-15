@@ -1,8 +1,8 @@
 {
   "name": "bambu-printer-statusbar",
-  "displayName": "Bambu Lab Printer Status Bar",
-  "description": "Display real-time Bambu Lab 3D printer status (progress, layer, ETA, nozzle/bed temps, errors) directly on the bottom Status Bar of Antigravity IDE.",
-  "version": "1.3.0",
+  "displayName": "Bambu Lab 3D Studio & Status Bar",
+  "description": "All-in-one Bambu Lab 3D print extension for Antigravity IDE / VS Code: real-time LAN & Cloud Status Bar, integrated 3D Mesh Viewer (.stl/.3mf/.obj/.ply/.glb), and 1-click Slice & Print.",
+  "version": "2.0.0",
   "publisher": "local",
   "repository": {
     "type": "git",
@@ -12,14 +12,42 @@
     "vscode": "^1.85.0"
   },
   "categories": [
+    "Visualization",
     "Other"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onCustomEditor:bambuPrinter.meshViewer"
   ],
   "main": "./extension.js",
   "contributes": {
+    "customEditors": [
+      {
+        "viewType": "bambuPrinter.meshViewer",
+        "displayName": "Bambu 3D Mesh Viewer",
+        "selector": [
+          { "filenamePattern": "*.stl" },
+          { "filenamePattern": "*.STL" },
+          { "filenamePattern": "*.3mf" },
+          { "filenamePattern": "*.3MF" },
+          { "filenamePattern": "*.obj" },
+          { "filenamePattern": "*.OBJ" },
+          { "filenamePattern": "*.ply" },
+          { "filenamePattern": "*.PLY" },
+          { "filenamePattern": "*.glb" },
+          { "filenamePattern": "*.GLB" },
+          { "filenamePattern": "*.gltf" },
+          { "filenamePattern": "*.GLTF" }
+        ],
+        "priority": "default"
+      }
+    ],
     "commands": [
+      {
+        "command": "bambuStatus.open3dViewer",
+        "title": "Bambu Printer: Mở bằng 3D Mesh Viewer",
+        "icon": "$(eye)"
+      },
       {
         "command": "bambuStatus.sliceFile",
         "title": "Bambu Printer: Slice file (.stl / .3mf)",
@@ -71,6 +99,11 @@
     ],
     "menus": {
       "explorer/context": [
+        {
+          "command": "bambuStatus.open3dViewer",
+          "when": "resourceExtname == .stl || resourceExtname == .3mf || resourceExtname == .obj || resourceExtname == .ply || resourceExtname == .glb || resourceExtname == .gltf",
+          "group": "bambu@0"
+        },
         {
           "command": "bambuStatus.sliceAndPrint",
           "when": "resourceExtname == .stl || resourceExtname == .3mf",
@@ -246,6 +279,11 @@
           ],
           "default": "textured_plate",
           "description": "Default build plate type used for CLI slicing and printing."
+        },
+        "bambuStatus.enableMeshViewer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open .stl, .3mf, .obj, .ply, .glb, and .gltf files in the integrated Bambu 3D Mesh Viewer."
         }
       }
     }

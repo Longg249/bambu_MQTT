@@ -360,12 +360,15 @@ async function runSliceFlow(uriArg, context, client, { autoProceedToPrint = fals
   const action = await vscode.window.showInformationMessage(
     `Slice xong ${path.basename(sliceResult.outputPath)} — ${summary}`,
     'Gửi in ngay',
+    'Xem 3D',
     `Mở trong ${slicer.displayName}`,
     'Hiện trong thư mục',
   );
 
   if (action === 'Gửi in ngay') {
     await runPrintFlow(sliceResult.outputPath, context, client, { preInspected: sliceResult.inspection, bedId: bedOption.id });
+  } else if (action === 'Xem 3D') {
+    await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(sliceResult.outputPath), 'bambuPrinter.meshViewer');
   } else if (action === `Mở trong ${slicer.displayName}`) {
     openFileInSlicerGui(slicer, sliceResult.outputPath);
   } else if (action === 'Hiện trong thư mục') {

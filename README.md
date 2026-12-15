@@ -1,4 +1,4 @@
-# Bambu Lab Printer Status Bar
+# Bambu Lab 3D Studio & Status Bar
 
 [![Release](https://img.shields.io/github/v/release/Longg249/bambu_MQTT?label=release&color=2ea44f)](https://github.com/Longg249/bambu_MQTT/releases/latest)
 [![Platform](https://img.shields.io/badge/IDE-Antigravity%20%7C%20VS%20Code-007acc)](https://github.com/Longg249/bambu_MQTT)
@@ -6,9 +6,9 @@
 [![AI Tokens](https://img.shields.io/badge/AI%20tokens-0-blue)](https://github.com/Longg249/bambu_MQTT)
 [![Transport](https://img.shields.io/badge/MQTT-LAN%20%2B%20Bambu%20Cloud-orange)](https://github.com/Longg249/bambu_MQTT)
 
-Theo dõi trạng thái, **slice mô hình `.stl`/`.3mf`** và **gửi in trực tiếp** tới máy in 3D **Bambu Lab** ngay trong **Antigravity IDE** và **VS Code**.
+Extension **All-in-One cho in 3D Bambu Lab** ngay trong **Antigravity IDE** và **VS Code**: tích hợp **3D Mesh Viewer** ([Antigravity-3D-Mesh-Viewer](https://github.com/Longg249/Antigravity-3D-Mesh-Viewer)), **Slice & Gửi in 1-click**, và **thanh trạng thái máy in live (LAN + Bambu Cloud)**.
 
-Hoạt động **độc lập hoàn toàn** (không cần MCP, không cần thư viện ngoài, **0 token AI**) — tự động dùng **LAN trực tiếp** khi ở nhà và chuyển sang **Bambu Cloud** khi ra ngoài.
+Hoạt động **độc lập hoàn toàn** (không cần MCP, không cần `node_modules`, **0 token AI**) — tự động dùng **LAN trực tiếp** khi ở nhà và chuyển sang **Bambu Cloud** khi ra ngoài.
 
 ---
 
@@ -58,6 +58,10 @@ Sợi nhựa:   PETG (Cuộn ngoài)
   - Tự tải danh sách máy in gắn tài khoản khi đăng nhập **Bambu Cloud**.
   - Tự phát hiện thông số sẵn có từ `BambuStudio.conf` hoặc `~/.gemini/config/mcp_config.json` (nếu có).
   - Kiểm tra kết nối TLS MQTT thực tế trước khi lưu cấu hình.
+- **Tích hợp sẵn 3D Mesh Viewer ([Antigravity-3D-Mesh-Viewer](https://github.com/Longg249/Antigravity-3D-Mesh-Viewer)):**
+  - Tự động mở xem 3D mượt mà cho **`.stl`**, **`.3mf`**, **`.obj`**, **`.ply`**, **`.glb`**, **`.gltf`** (kể cả khi bấm link file từ khung Chat hoặc Terminal).
+  - Đầy đủ công cụ kiểm tra CAD & in 3D: **Solid / Wire / Both / X-Ray**, **Sharp Edges**, **Đo khoảng cách 2 điểm & đường kính Ø 3 điểm**, **Section Cut (cắt mặt cắt)**, **Overhang Alert (35°–60°)**, **Khung bàn in Bambu (256×256 / 180×180)**, **So sánh 2 mô hình**, **Kiểm tra lỗi lưới (Non-manifold / Watertight)**.
+  - **Thanh hành động Bambu gắn trực tiếp trên 3D Viewer:** nút **`Slice`**, **`Slice & In` / `Gửi In`**, **`Bambu Studio`** và **huy hiệu trạng thái máy in live** cập nhật theo thời gian thực ngay trong tab xem 3D.
 - **Slice & Gửi in ngay trong IDE:**
   - Chuột phải lên bất kỳ file **`.stl`** / **`.3mf`** trong Explorer, trên tab đang mở, hoặc bấm nút **🚀 (`Slice & Gửi in ngay`)** ngay góc trên phải khi xem file 3D.
   - Tự phát hiện **Bambu Studio / OrcaSlicer**, tự flatten chuỗi profile `BBL` (gồm cả profile cá nhân), tự gợi ý nhựa khớp với máy in đang nạp, bật nhanh Auto Tree Support / Infill và hiển thị ngay **thời gian in + số gram nhựa** sau khi slice.
@@ -74,16 +78,16 @@ Sợi nhựa:   PETG (Cuộn ngoài)
 
 ### Cách 1: Cài trực tiếp từ file `.vsix` *(Khuyên dùng)*
 
-Tải file `bambu-printer-statusbar-1.3.0.vsix` tại trang [Releases mới nhất](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy:
+Tải file `bambu-printer-statusbar-2.0.0.vsix` tại trang [Releases mới nhất](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy:
 
 **Antigravity IDE (Windows PowerShell):**
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-1.3.0.vsix --force
+& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-2.0.0.vsix --force
 ```
 
 **VS Code:**
 ```bash
-code --install-extension bambu-printer-statusbar-1.3.0.vsix --force
+code --install-extension bambu-printer-statusbar-2.0.0.vsix --force
 ```
 
 ### Cách 2: Tự build & cài từ mã nguồn
@@ -132,6 +136,7 @@ Khi mở IDE lần đầu mà chưa có cấu hình, thanh trạng thái sẽ hi
 
 | Lệnh | Chức năng |
 | :--- | :--- |
+| `Bambu Printer: Mở bằng 3D Mesh Viewer` | Mở xem file `.stl`/`.3mf`/`.obj`/`.ply`/`.glb` trong 3D Viewer tích hợp |
 | `Bambu Printer: Slice & Gửi in ngay...` | Slice `.stl`/`.3mf` bằng Bambu Studio / OrcaSlicer rồi mở hộp thoại gửi in |
 | `Bambu Printer: Slice file (.stl / .3mf)` | Slice ra `.gcode.3mf` kèm báo cáo thời gian in & lượng nhựa |
 | `Bambu Printer: Gửi file .3mf lên máy in...` | Upload FTPS / In trực tiếp qua LAN / Mở trong Bambu Studio |
@@ -167,6 +172,7 @@ Khi mở IDE lần đầu mà chưa có cấu hình, thanh trạng thái sẽ hi
 | `bambuStatus.nozzleType` | `""` | Chất liệu đầu phun (`stainless_steel`, `hardened_steel`, `brass`, `tungsten_carbide`) |
 | `bambuStatus.nozzleVolumeType` | `"Standard"` | Kiểu lưu lượng đầu phun (`Standard` hoặc `High Flow`) |
 | `bambuStatus.bedType` | `"textured_plate"` | Loại tấm bàn in mặc định (`textured_plate`, `hot_plate`, `supertack_plate`, `cool_plate`, `engineering_plate`) |
+| `bambuStatus.enableMeshViewer` | `true` | Tự động mở file `.stl`/`.3mf`/`.obj`/`.ply`/`.glb`/`.gltf` trong 3D Mesh Viewer tích hợp |
 
 ---
 
@@ -192,8 +198,10 @@ Khi mở IDE lần đầu mà chưa có cấu hình, thanh trạng thái sẽ hi
 
 ```text
 bambu_MQTT/
-├── package.json            # Manifest, lệnh, context menus & khai báo Settings
-├── extension.js            # Status Bar, Tooltip, QuickPick & điều khiển nhanh
+├── package.json            # Manifest, Custom Editor 3D, lệnh, menus & Settings
+├── extension.js            # Status Bar, Tooltip, QuickPick & điều phối
+├── meshViewer.js           # Custom Editor 3D Mesh Viewer + thanh nút Bambu live
+├── media/app.html          # Bundle WebGL Three.js từ Antigravity-3D-Mesh-Viewer
 ├── printWorkflow.js        # Luồng Slice & Gửi in tương tác + kiểm tra an toàn
 ├── bambuSlicer.js          # Tự tìm Bambu Studio/OrcaSlicer, flatten profile BBL, đọc .3mf
 ├── bambuPrint.js           # Client Implicit FTPS cổng 990 (TLS reuse) + payload project_file

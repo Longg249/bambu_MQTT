@@ -19,6 +19,7 @@ const {
   runOpenInSlicer,
   runPrinterControl,
 } = require('./printWorkflow');
+const { registerMeshViewer, VIEW_TYPE: MESH_VIEW_TYPE } = require('./meshViewer');
 const { normalizeRegion, getRegionInfo } = require('./bambuCloud');
 
 function formatDurationMin(mins) {
@@ -280,6 +281,7 @@ function activate(context) {
   let cloudSession = null;
   let lastSnapshot = null;
   let prevGcodeState = null;
+  let meshViewerProvider = null;
 
   function readSettings() {
     const cfg = vscode.workspace.getConfiguration('bambuStatus');
@@ -381,6 +383,9 @@ function activate(context) {
     client.on('update', (snap) => {
       lastSnapshot = snap;
       applySnapshot(snap);
+      if (meshViewerProvider) {
+        meshViewerProvider.broadcastPrinterStatus(snap);
+      }
     });
     client.start();
 
@@ -433,9 +438,24 @@ function activate(context) {
   }
 
   createStatusBar();
+  meshViewerProvider = registerMeshViewer(context, () => lastSnapshot);
   void initClient();
 
   context.subscriptions.push(
+    vscode.commands.registerCommand('bambuStatus.open3dViewer', async (uri) => {
+      let targetUri = uri;
+      if (!targetUri || !targetUri.fsPath) {
+        const picked = await vscode.window.showOpenDialog({
+          canSelectMany: false,
+          openLabel: 'Mở file 3D trong Viewer',
+          filters: { 'Mô hình 3D (.stl, .3mf, .obj, .ply, .glb, .gltf)': ['stl', '3mf', 'obj', 'ply', 'glb', 'gltf'] },
+        });
+        targetUri = picked && picked[0];
+      }
+      if (!targetUri) return;
+      await vscode.commands.executeCommand('vscode.openWith', targetUri, MESH_VIEW_TYPE);
+    }),
+
     vscode.commands.registerCommand('bambuStatus.sliceFile', async (uri) => {
       await runSliceFlow(uri, context, client, { autoProceedToPrint: false });
     }),
@@ -638,6 +658,7 @@ function activate(context) {
       }
 
       items.push(
+        { label: '$(eye) Mở file 3D trong Mesh Viewer...', description: 'Xem .stl, .3mf, .obj, .ply, .glb kèm đo kích thước & overhang', action: 'open3dViewer' },
         { label: '$(rocket) Slice & Gửi in file STL / 3MF...', description: 'Slice bằng Bambu Studio / OrcaSlicer rồi in ngay', action: 'sliceAndPrint' },
         { label: '$(layers) Chỉ Slice file STL / 3MF thành .gcode.3mf...', description: 'Xuất file .gcode.3mf kèm thời gian & lượng nhựa', action: 'sliceFile' },
         { label: '$(cloud-upload) Gửi file .3mf đã slice lên máy in...', description: 'Upload FTPS / In trực tiếp / Mở trong Slicer', action: 'printFile' },
@@ -683,7 +704,9 @@ function activate(context) {
         placeHolder: 'Chọn hành động hoặc nhấn Esc để đóng',
       });
 
-      if (picked?.action === 'sliceAndPrint') {
+      if (picked?.action === 'open3dViewer') {
+        await vscode.commands.executeCommand('bambuStatus.open3dViewer');
+      } else if (picked?.action === 'sliceAndPrint') {
         await vscode.commands.executeCommand('bambuStatus.sliceAndPrint');
       } else if (picked?.action === 'sliceFile') {
         await vscode.commands.executeCommand('bambuStatus.sliceFile');

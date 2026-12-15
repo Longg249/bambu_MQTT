@@ -32,6 +32,7 @@ $contentTypesXml = @"
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension=".json" ContentType="application/json"/>
   <Default Extension=".js" ContentType="application/javascript"/>
+  <Default Extension=".html" ContentType="text/html"/>
   <Default Extension=".md" ContentType="text/markdown"/>
   <Default Extension=".vsixmanifest" ContentType="text/xml"/>
 </Types>
@@ -56,12 +57,14 @@ try {
   Add-StringEntry $zip 'extension.vsixmanifest' $manifestXml
   Add-FileEntry $zip 'extension/package.json' (Join-Path $root 'package.json')
   Add-FileEntry $zip 'extension/extension.js' (Join-Path $root 'extension.js')
+  Add-FileEntry $zip 'extension/meshViewer.js' (Join-Path $root 'meshViewer.js')
   Add-FileEntry $zip 'extension/bambuMqtt.js' (Join-Path $root 'bambuMqtt.js')
   Add-FileEntry $zip 'extension/bambuCloud.js' (Join-Path $root 'bambuCloud.js')
   Add-FileEntry $zip 'extension/bambuSlicer.js' (Join-Path $root 'bambuSlicer.js')
   Add-FileEntry $zip 'extension/bambuPrint.js' (Join-Path $root 'bambuPrint.js')
   Add-FileEntry $zip 'extension/printWorkflow.js' (Join-Path $root 'printWorkflow.js')
   Add-FileEntry $zip 'extension/setupWizard.js' (Join-Path $root 'setupWizard.js')
+  Add-FileEntry $zip 'extension/media/app.html' (Join-Path $root 'media\app.html')
   Add-FileEntry $zip 'extension/README.md' (Join-Path $root 'README.md')
 } finally {
   $zip.Dispose()
