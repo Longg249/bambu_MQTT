@@ -1,11 +1,13 @@
 'use strict';
 
 const tls = require('node:tls');
+const net = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const dgram = require('node:dgram');
 const { EventEmitter } = require('node:events');
+const { getCloudMqttHost, normalizeRegion } = require('./bambuCloud');
 
 const MODEL_LABELS = {
   a1: 'A1',
@@ -505,38 +507,109 @@ function mergePrintState(target, delta) {
   return target;
 }
 
+function normalizeConnectionMode(mode) {
+  const m = String(mode || 'auto').trim().toLowerCase();
+  if (m === 'lan' || m === 'cloud') return m;
+  return 'auto';
+}
+
+function probeTcpPort(host, port = 8883, timeoutMs = 1800) {
+  return new Promise((resolve) => {
+    if (!host) {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const sock = net.createConnection({ host: String(host).trim(), port, timeout: timeoutMs });
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      sock.removeAllListeners();
+      try { sock.destroy(); } catch { /* noop */ }
+      resolve(ok);
+    };
+    sock.on('connect', () => done(true));
+    sock.on('timeout', () => done(false));
+    sock.on('error', () => done(false));
+  });
+}
+
 /**
- * Persistent TLS MQTT 3.1.1 client for Bambu Lab LAN printers.
- * Emits: 'update' (snapshot), 'state' ({ connected, error })
+ * Persistent TLS MQTT 3.1.1 client for Bambu Lab printers.
+ * Supports direct LAN, Bambu Cloud MQTT, and automatic LAN -> Cloud failover (`connectionMode: 'auto'`).
+ * Emits: 'update' (snapshot)
  */
 class BambuLanClient extends EventEmitter {
   constructor(config) {
     super();
-    this.config = { ...config };
+    this.config = this._normalizeConfig(config);
     this.socket = null;
     this.rxBuffer = Buffer.alloc(0);
     this.printState = {};
     this.connected = false;
+    this.activeTransport = null; // 'lan' | 'cloud' | null
     this.disposed = false;
     this.seqId = 1;
     this.packetId = 1;
     this.pingTimer = null;
     this.pingTimeout = null;
     this.reconnectTimer = null;
+    this.lanProbeTimer = null;
     this.failCount = 0;
+    this.cloudAuthExpired = false;
     this.lastUpdated = null;
     this.lastError = null;
     this.discoveredInfo = null;
   }
 
-  updateConfig(newConfig) {
+  _normalizeConfig(raw = {}) {
+    return {
+      host: String(raw.host || '').trim(),
+      serial: String(raw.serial || '').trim(),
+      token: String(raw.token || '').trim(),
+      model: String(raw.model || '').trim(),
+      printerName: String(raw.printerName || '').trim(),
+      connectionMode: normalizeConnectionMode(raw.connectionMode),
+      cloudToken: String(raw.cloudToken || '').trim(),
+      cloudUsername: String(raw.cloudUsername || '').trim(),
+      cloudRegion: normalizeRegion(raw.cloudRegion),
+      cloudEmail: String(raw.cloudEmail || '').trim(),
+      source: raw.source || 'settings',
+    };
+  }
+
+  hasLanConfig() {
+    return Boolean(this.config.host && this.config.serial && this.config.token);
+  }
+
+  hasCloudConfig() {
+    return Boolean(this.config.cloudToken && this.config.cloudUsername && this.config.serial);
+  }
+
+  isConfigured() {
+    if (this.config.connectionMode === 'lan') return this.hasLanConfig();
+    if (this.config.connectionMode === 'cloud') return this.hasCloudConfig();
+    return this.hasLanConfig() || this.hasCloudConfig();
+  }
+
+  updateConfig(rawConfig) {
+    const next = this._normalizeConfig(rawConfig);
     const changed =
-      newConfig.host !== this.config.host ||
-      newConfig.serial !== this.config.serial ||
-      newConfig.token !== this.config.token ||
-      newConfig.model !== this.config.model ||
-      newConfig.printerName !== this.config.printerName;
-    this.config = { ...newConfig };
+      next.host !== this.config.host ||
+      next.serial !== this.config.serial ||
+      next.token !== this.config.token ||
+      next.model !== this.config.model ||
+      next.printerName !== this.config.printerName ||
+      next.connectionMode !== this.config.connectionMode ||
+      next.cloudToken !== this.config.cloudToken ||
+      next.cloudUsername !== this.config.cloudUsername ||
+      next.cloudRegion !== this.config.cloudRegion;
+
+    const tokenChanged = next.cloudToken !== this.config.cloudToken;
+    this.config = next;
+    if (tokenChanged) {
+      this.cloudAuthExpired = false;
+    }
     if (changed && !this.disposed) {
       this.printState = {};
       this.failCount = 0;
@@ -555,11 +628,24 @@ class BambuLanClient extends EventEmitter {
     this._closeSocket(true);
   }
 
-  reconnectNow() {
+  reconnectNow(preferredTransport = null) {
     if (this.disposed) return;
     this._clearTimers();
     this._closeSocket(false);
-    this._connect();
+    this._connect(preferredTransport);
+  }
+
+  async checkLanReturn() {
+    if (this.disposed) return false;
+    if (this.config.connectionMode !== 'auto') return false;
+    if (this.activeTransport !== 'cloud' || !this.hasLanConfig()) return false;
+    const reachable = await probeTcpPort(this.config.host, 8883, 1500);
+    if (reachable && !this.disposed && this.activeTransport === 'cloud') {
+      this.failCount = 0;
+      this.reconnectNow('lan');
+      return true;
+    }
+    return false;
   }
 
   requestPushAll() {
@@ -628,6 +714,15 @@ class BambuLanClient extends EventEmitter {
 
     return {
       connected: this.connected,
+      transport: this.activeTransport,
+      connectionMode: this.config.connectionMode,
+      hasLanConfig: this.hasLanConfig(),
+      hasCloudConfig: this.hasCloudConfig(),
+      configured: this.isConfigured(),
+      cloudRegion: this.config.cloudRegion,
+      cloudBroker: getCloudMqttHost(this.config.cloudRegion),
+      cloudEmail: this.config.cloudEmail,
+      cloudAuthExpired: this.cloudAuthExpired,
       hasData: Object.keys(p).length > 0,
       host: this.config.host,
       serial: this.config.serial,
@@ -660,6 +755,7 @@ class BambuLanClient extends EventEmitter {
     if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
     if (this.pingTimeout) { clearTimeout(this.pingTimeout); this.pingTimeout = null; }
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+    if (this.lanProbeTimer) { clearInterval(this.lanProbeTimer); this.lanProbeTimer = null; }
   }
 
   _closeSocket(sendDisconnect) {
@@ -674,37 +770,99 @@ class BambuLanClient extends EventEmitter {
       try { s.destroy(); } catch { /* noop */ }
     }
     this.connected = false;
+    this.activeTransport = null;
   }
 
-  _connect() {
+  _chooseTransport(preferred = null) {
+    const mode = this.config.connectionMode;
+    const canLan = this.hasLanConfig();
+    const canCloud = this.hasCloudConfig() && !this.cloudAuthExpired;
+
+    if (mode === 'lan') return canLan ? 'lan' : null;
+    if (mode === 'cloud') return canCloud ? 'cloud' : null;
+
+    // mode === 'auto'
+    if (preferred === 'cloud' && canCloud) return 'cloud';
+    if (preferred === 'lan' && canLan) return 'lan';
+    if (canLan) return 'lan';
+    if (canCloud) return 'cloud';
+    return null;
+  }
+
+  _connect(preferredTransport = null) {
     if (this.disposed) return;
-    if (!this.config.host || !this.config.serial || !this.config.token) {
+
+    const transport = this._chooseTransport(preferredTransport);
+    if (!transport) {
       this.connected = false;
-      this.lastError = 'Chưa có đủ cấu hình (PRINTER_HOST / BAMBU_SERIAL / BAMBU_TOKEN)';
+      this.activeTransport = null;
+      if (this.cloudAuthExpired && !this.hasLanConfig()) {
+        this.lastError = 'Token Bambu Cloud đã hết hạn — vui lòng đăng nhập lại';
+      } else if (this.config.connectionMode === 'cloud') {
+        this.lastError = 'Chưa đăng nhập Bambu Cloud hoặc thiếu số Serial máy in';
+      } else {
+        this.lastError = 'Chưa có đủ thông tin kết nối (LAN hoặc Bambu Cloud)';
+      }
       this.emit('update', this.getSnapshot());
       return;
     }
 
     this._closeSocket(false);
 
-    const sock = tls.connect({
-      host: this.config.host,
+    const isCloud = transport === 'cloud';
+    const mqttHost = isCloud ? getCloudMqttHost(this.config.cloudRegion) : this.config.host;
+    const mqttUser = isCloud ? this.config.cloudUsername : 'bblp';
+    const mqttPass = isCloud ? this.config.cloudToken : this.config.token;
+    const keepAliveSec = isCloud ? 60 : 30;
+    // Fast LAN timeout in auto mode when Cloud fallback is ready so away-from-home switchover is snappy
+    const connectTimeoutMs = (!isCloud && this.config.connectionMode === 'auto' && this.hasCloudConfig() && !this.cloudAuthExpired)
+      ? 4500
+      : 8000;
+
+    const tlsOpts = {
+      host: mqttHost,
       port: 8883,
-      rejectUnauthorized: false,
-      timeout: 8000,
-    });
+      rejectUnauthorized: isCloud,
+      timeout: connectTimeoutMs,
+    };
+    if (isCloud) {
+      tlsOpts.servername = mqttHost;
+    }
+
+    const sock = tls.connect(tlsOpts);
     this.socket = sock;
 
     let handshakeDone = false;
 
-    const onDisconnect = (errMsg) => {
+    const onDisconnect = (errMsg, opts = {}) => {
       if (this.socket !== sock) return;
       this._clearTimers();
       this._closeSocket(false);
       this.failCount += 1;
-      this.lastError = errMsg || 'Mất kết nối LAN';
+      this.lastError = errMsg || (isCloud ? 'Mất kết nối Bambu Cloud' : 'Mất kết nối LAN');
+
+      // Immediate LAN -> Cloud failover in auto mode when LAN is unreachable
+      if (
+        !isCloud &&
+        this.config.connectionMode === 'auto' &&
+        this.hasCloudConfig() &&
+        !this.cloudAuthExpired &&
+        !opts.authRejected
+      ) {
+        this.emit('update', this.getSnapshot());
+        this._connect('cloud');
+        return;
+      }
+
+      // Stop retry loop if Cloud rejected token (requires re-login)
+      if (isCloud && opts.authRejected) {
+        this.cloudAuthExpired = true;
+        this.emit('update', this.getSnapshot());
+        return;
+      }
+
       this.emit('update', this.getSnapshot());
-      this._scheduleReconnect();
+      this._scheduleReconnect(isCloud);
     };
 
     sock.on('secureConnect', () => {
@@ -712,7 +870,7 @@ class BambuLanClient extends EventEmitter {
       sock.setTimeout(0);
       const clientId = `agy-bambu-${Math.random().toString(16).slice(2, 10)}`;
       try {
-        sock.write(buildConnectPacket(clientId, 'bblp', this.config.token, 30));
+        sock.write(buildConnectPacket(clientId, mqttUser, mqttPass, keepAliveSec));
       } catch (e) {
         onDisconnect(e.message);
       }
@@ -730,30 +888,38 @@ class BambuLanClient extends EventEmitter {
         while ((pkt = decodeNextPacket(this.rxBuffer)) !== null) {
           this.rxBuffer = this.rxBuffer.subarray(pkt.bytesRead);
           if (pkt.type === 2) {
-            // CONNACK
             const returnCode = pkt.payload.length >= 2 ? pkt.payload[1] : 255;
             if (returnCode !== 0) {
-              const reasons = {
-                4: 'Sai định dạng tài khoản MQTT',
-                5: 'Sai LAN Access Code (BAMBU_TOKEN)',
-              };
-              onDisconnect(reasons[returnCode] || `MQTT bị từ chối (mã ${returnCode})`);
+              const authRejected = returnCode === 4 || returnCode === 5;
+              const reasons = isCloud
+                ? {
+                    4: 'Sai định dạng tài khoản Bambu Cloud (UID)',
+                    5: 'Token Bambu Cloud đã hết hạn hoặc bị từ chối — hãy đăng nhập lại',
+                  }
+                : {
+                    4: 'Sai định dạng tài khoản MQTT',
+                    5: 'Sai LAN Access Code (BAMBU_TOKEN)',
+                  };
+              onDisconnect(reasons[returnCode] || `MQTT bị từ chối (mã ${returnCode})`, { authRejected });
               return;
             }
             handshakeDone = true;
             this.connected = true;
+            this.activeTransport = transport;
             this.failCount = 0;
             this.lastError = null;
+            if (isCloud) this.cloudAuthExpired = false;
             const reportTopic = `device/${this.config.serial}/report`;
             sock.write(buildSubscribePacket(this.packetId++, reportTopic));
             this.requestPushAll();
-            this._startKeepAlive();
+            this._startKeepAlive(isCloud);
+            if (isCloud && this.config.connectionMode === 'auto' && this.hasLanConfig()) {
+              this._startLanReturnProbe();
+            }
             this.emit('update', this.getSnapshot());
           } else if (pkt.type === 3) {
-            // PUBLISH
             this._handlePublish(pkt);
           }
-          // type 9 = SUBACK, type 13 = PINGRESP -> handled implicitly
         }
       } catch (e) {
         onDisconnect(`Lỗi giải mã MQTT: ${e.message}`);
@@ -761,13 +927,23 @@ class BambuLanClient extends EventEmitter {
     });
 
     sock.on('timeout', () => {
-      onDisconnect(handshakeDone ? 'Kết nối quá thời gian chờ' : `Không kết nối được tới ${this.config.host}:8883`);
+      onDisconnect(
+        handshakeDone
+          ? 'Kết nối quá thời gian chờ'
+          : isCloud
+            ? `Không kết nối được tới Bambu Cloud (${mqttHost}:8883)`
+            : `Không kết nối được tới máy in LAN (${mqttHost}:8883)`,
+      );
     });
 
     sock.on('error', (err) => {
       const code = err && err.code ? err.code : '';
-      if (code === 'ECONNREFUSED' || code === 'EHOSTUNREACH' || code === 'ETIMEDOUT') {
-        onDisconnect(`Máy in tắt hoặc không truy cập được (${this.config.host})`);
+      if (code === 'ECONNREFUSED' || code === 'EHOSTUNREACH' || code === 'ETIMEDOUT' || code === 'ENOTFOUND') {
+        onDisconnect(
+          isCloud
+            ? `Không kết nối được tới Bambu Cloud (${mqttHost})`
+            : `Máy in tắt hoặc không ở trong mạng LAN (${mqttHost})`,
+        );
       } else {
         onDisconnect(err.message || 'Lỗi TLS/MQTT');
       }
@@ -775,7 +951,7 @@ class BambuLanClient extends EventEmitter {
 
     sock.on('close', () => {
       if (this.socket === sock) {
-        onDisconnect('Máy in đã ngắt kết nối');
+        onDisconnect(isCloud ? 'Bambu Cloud đã ngắt kết nối' : 'Máy in LAN đã ngắt kết nối');
       }
     });
   }
@@ -810,8 +986,9 @@ class BambuLanClient extends EventEmitter {
     }
   }
 
-  _startKeepAlive() {
+  _startKeepAlive(isCloud) {
     if (this.pingTimer) clearInterval(this.pingTimer);
+    const intervalMs = isCloud ? 35000 : 20000;
     this.pingTimer = setInterval(() => {
       if (!this.connected || !this.socket) return;
       try {
@@ -823,16 +1000,23 @@ class BambuLanClient extends EventEmitter {
       } catch {
         if (this.socket) this.socket.destroy();
       }
-    }, 20000);
+    }, intervalMs);
   }
 
-  _scheduleReconnect() {
+  _startLanReturnProbe() {
+    if (this.lanProbeTimer) clearInterval(this.lanProbeTimer);
+    this.lanProbeTimer = setInterval(() => {
+      void this.checkLanReturn();
+    }, 120000);
+  }
+
+  _scheduleReconnect(lastWasCloud = false) {
     if (this.disposed) return;
     const delayMs = Math.min(15000, 4000 * Math.max(1, Math.min(this.failCount, 4)));
     this.reconnectTimer = setTimeout(async () => {
       if (this.disposed) return;
-      // After 3 failed attempts, try SSDP in case DHCP changed the printer's IP
-      if (this.failCount > 0 && this.failCount % 3 === 0 && this.config.serial) {
+      // After 3 failed LAN attempts, try SSDP in case DHCP changed the printer's IP
+      if (!lastWasCloud && this.config.connectionMode !== 'cloud' && this.failCount > 0 && this.failCount % 3 === 0 && this.config.serial) {
         const discovered = await discoverPrintersSsdp(this.config.serial, 3000);
         const match = discovered.find((d) => d.serial === this.config.serial);
         if (match) {
@@ -849,12 +1033,30 @@ class BambuLanClient extends EventEmitter {
 
 /**
  * One-shot live TLS MQTT 3.1.1 handshake + initial telemetry check for Setup Wizard.
- * Resolves to { ok, error, state, percent, nozzle, bed, filename }.
+ * Supports mode: 'lan' (default) and mode: 'cloud'.
+ * Resolves to { ok, transport, error, state, percent, nozzle, bed, filename }.
  */
-function testPrinterConnection({ host, serial, token }, timeoutMs = 8000) {
+function testPrinterConnection(params, timeoutMs = 8000) {
+  const mode = params && params.mode === 'cloud' ? 'cloud' : 'lan';
+  const serial = String((params && params.serial) || '').trim();
+  const isCloud = mode === 'cloud';
+  const mqttHost = isCloud
+    ? getCloudMqttHost(params && params.cloudRegion)
+    : String((params && params.host) || '').trim();
+  const mqttUser = isCloud ? String((params && params.cloudUsername) || '').trim() : 'bblp';
+  const mqttPass = isCloud
+    ? String((params && params.cloudToken) || '').trim()
+    : String((params && params.token) || '').trim();
+
   return new Promise((resolve) => {
-    if (!host || !serial || !token) {
-      resolve({ ok: false, error: 'Thiếu IP LAN, Serial hoặc Access Code' });
+    if (!mqttHost || !serial || !mqttUser || !mqttPass) {
+      resolve({
+        ok: false,
+        transport: mode,
+        error: isCloud
+          ? 'Thiếu thông tin Bambu Cloud (UID / Access Token / Serial)'
+          : 'Thiếu IP LAN, Serial hoặc Access Code',
+      });
       return;
     }
 
@@ -864,12 +1066,15 @@ function testPrinterConnection({ host, serial, token }, timeoutMs = 8000) {
     let dataTimer = null;
     const printState = {};
 
-    const sock = tls.connect({
-      host: String(host).trim(),
+    const tlsOpts = {
+      host: mqttHost,
       port: 8883,
-      rejectUnauthorized: false,
+      rejectUnauthorized: isCloud,
       timeout: timeoutMs,
-    });
+    };
+    if (isCloud) tlsOpts.servername = mqttHost;
+
+    const sock = tls.connect(tlsOpts);
 
     const finish = (res) => {
       if (settled) return;
@@ -881,21 +1086,21 @@ function testPrinterConnection({ host, serial, token }, timeoutMs = 8000) {
         try { sock.write(DISCONNECT_PACKET); } catch { /* noop */ }
       }
       try { sock.destroy(); } catch { /* noop */ }
-      resolve(res);
+      resolve({ transport: mode, ...res });
     };
 
     const overallTimer = setTimeout(() => {
       if (connAcked) {
         finish({ ok: true, state: 'CONNECTED', hasTelemetry: false });
       } else {
-        finish({ ok: false, error: `Quá thời gian chờ kết nối tới ${host}:8883` });
+        finish({ ok: false, error: `Quá thời gian chờ kết nối tới ${mqttHost}:8883` });
       }
     }, timeoutMs);
 
     sock.on('secureConnect', () => {
       const clientId = `agy-bambu-test-${Math.random().toString(16).slice(2, 10)}`;
       try {
-        sock.write(buildConnectPacket(clientId, 'bblp', String(token).trim(), 15));
+        sock.write(buildConnectPacket(clientId, mqttUser, mqttPass, 20));
       } catch (e) {
         finish({ ok: false, error: e.message });
       }
@@ -910,22 +1115,26 @@ function testPrinterConnection({ host, serial, token }, timeoutMs = 8000) {
           if (pkt.type === 2) {
             const rc = pkt.payload.length >= 2 ? pkt.payload[1] : 255;
             if (rc !== 0) {
-              const reasons = {
-                4: 'Sai định dạng tài khoản MQTT',
-                5: 'Sai LAN Access Code (máy in từ chối xác thực)',
-              };
-              finish({ ok: false, error: reasons[rc] || `Máy in từ chối kết nối MQTT (mã ${rc})` });
+              const reasons = isCloud
+                ? {
+                    4: 'Sai định dạng tài khoản Bambu Cloud (UID)',
+                    5: 'Bambu Cloud từ chối Access Token (sai hoặc hết hạn)',
+                  }
+                : {
+                    4: 'Sai định dạng tài khoản MQTT',
+                    5: 'Sai LAN Access Code (máy in từ chối xác thực)',
+                  };
+              finish({ ok: false, error: reasons[rc] || `Broker từ chối kết nối MQTT (mã ${rc})` });
               return;
             }
             connAcked = true;
-            sock.write(buildSubscribePacket(1, `device/${String(serial).trim()}/report`));
-            sock.write(buildPublishPacket(`device/${String(serial).trim()}/request`, {
+            sock.write(buildSubscribePacket(1, `device/${serial}/report`));
+            sock.write(buildPublishPacket(`device/${serial}/request`, {
               pushing: { sequence_id: '1', command: 'pushall', version: 1, push_target: 1 },
             }));
-            // Wait up to 2.5s for first telemetry frame; even if idle/quiet, CONNACK proves credentials work
             dataTimer = setTimeout(() => {
               finish({ ok: true, state: 'CONNECTED', hasTelemetry: false });
-            }, 2500);
+            }, isCloud ? 3500 : 2500);
           } else if (pkt.type === 3) {
             const p = pkt.payload;
             if (p.length < 2) continue;
@@ -966,13 +1175,23 @@ function testPrinterConnection({ host, serial, token }, timeoutMs = 8000) {
     });
 
     sock.on('timeout', () => {
-      finish({ ok: false, error: `Không kết nối được tới ${host}:8883 (máy in tắt hoặc sai IP)` });
+      finish({
+        ok: false,
+        error: isCloud
+          ? `Không kết nối được tới Bambu Cloud (${mqttHost}:8883)`
+          : `Không kết nối được tới ${mqttHost}:8883 (máy in tắt hoặc sai IP)`,
+      });
     });
 
     sock.on('error', (err) => {
       const code = err && err.code ? err.code : '';
-      if (code === 'ECONNREFUSED' || code === 'EHOSTUNREACH' || code === 'ETIMEDOUT') {
-        finish({ ok: false, error: `Không kết nối được tới ${host}:8883 (máy in đang tắt hoặc khác mạng LAN)` });
+      if (code === 'ECONNREFUSED' || code === 'EHOSTUNREACH' || code === 'ETIMEDOUT' || code === 'ENOTFOUND') {
+        finish({
+          ok: false,
+          error: isCloud
+            ? `Không truy cập được Bambu Cloud (${mqttHost}:8883)`
+            : `Không kết nối được tới ${mqttHost}:8883 (máy in đang tắt hoặc khác mạng LAN)`,
+        });
       } else {
         finish({ ok: false, error: err.message || 'Lỗi kết nối TLS/MQTT' });
       }
@@ -982,7 +1201,7 @@ function testPrinterConnection({ host, serial, token }, timeoutMs = 8000) {
       if (!settled) {
         finish(connAcked
           ? { ok: true, state: 'CONNECTED', hasTelemetry: false }
-          : { ok: false, error: 'Máy in đóng kết nối trước khi xác thực (kiểm tra lại Access Code)' });
+          : { ok: false, error: 'Kết nối bị đóng trước khi xác thực' });
       }
     });
   });
@@ -990,10 +1209,13 @@ function testPrinterConnection({ host, serial, token }, timeoutMs = 8000) {
 
 module.exports = {
   BambuLanClient,
+  BambuPrinterClient: BambuLanClient,
   resolvePrinterConfig,
   findLocalSources,
   discoverPrintersSsdp,
   testPrinterConnection,
+  probeTcpPort,
+  normalizeConnectionMode,
   formatModelLabel,
   normalizeModelCode,
   getStageLabel,

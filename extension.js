@@ -5,8 +5,15 @@ const {
   BambuLanClient,
   resolvePrinterConfig,
   discoverPrintersSsdp,
+  normalizeConnectionMode,
 } = require('./bambuMqtt');
-const { runSetupWizard } = require('./setupWizard');
+const {
+  loadCloudSession,
+  clearCloudSession,
+  runCloudLoginFlow,
+  runSetupWizard,
+} = require('./setupWizard');
+const { normalizeRegion, getRegionInfo } = require('./bambuCloud');
 
 function formatDurationMin(mins) {
   if (mins === null || mins === undefined || !Number.isFinite(mins)) return '--';
@@ -44,6 +51,22 @@ function formatTempDetail(t) {
   return `**${actual}°C**`;
 }
 
+function modeLabel(mode) {
+  if (mode === 'lan') return 'Chỉ LAN';
+  if (mode === 'cloud') return 'Chỉ Bambu Cloud';
+  return 'Auto (LAN → Cloud)';
+}
+
+function transportLabel(snap) {
+  if (snap.transport === 'cloud') {
+    return `☁️ Bambu Cloud (${snap.cloudBroker})`;
+  }
+  if (snap.transport === 'lan') {
+    return `🏠 LAN trực tiếp (${snap.host})`;
+  }
+  return modeLabel(snap.connectionMode);
+}
+
 function stateBadge(snap) {
   if (!snap.connected) return '⚫ Offline';
   if (snap.printError) return '🔴 Lỗi in';
@@ -63,25 +86,27 @@ function isPreparingStage(stageCode) {
   return stageCode > 0 && stageCode < 255 && stageCode !== 5 && stageCode !== 6 && stageCode !== 16;
 }
 
-function isConfigComplete(cfg) {
-  return Boolean(cfg && cfg.host && cfg.serial && cfg.token);
-}
-
 function buildStatusText(snap, opts) {
-  if (!snap.host || !snap.serial || !snap.tokenPresent) {
+  if (!snap.configured) {
     return '$(tools) Bambu: Cài đặt ngay';
   }
+
   const customLabel = opts && opts.overrides && opts.overrides.printerName ? String(opts.overrides.printerName).trim() : '';
   const label = customLabel || snap.model || snap.printerName || 'Bambu';
   const shortLabel = label.length > 12 ? (snap.model || label.slice(0, 10)) : label;
   const temps = opts.showTemps ? formatTempCompact(snap.nozzle, snap.bed) : '';
+  const isCloud = snap.transport === 'cloud';
+  const baseIcon = isCloud ? '$(cloud)' : '$(layers)';
 
   if (!snap.connected) {
+    if (snap.cloudAuthExpired && !snap.hasLanConfig) {
+      return `$(key) ${shortLabel} Hết hạn Cloud`;
+    }
     return `$(debug-disconnect) ${shortLabel} Offline`;
   }
 
   if (!snap.hasData) {
-    return `$(sync~spin) ${shortLabel}...`;
+    return `$(sync~spin) ${shortLabel}${isCloud ? ' (Cloud)' : ''}...`;
   }
 
   if (snap.printError || snap.state === 'FAILED') {
@@ -92,7 +117,7 @@ function buildStatusText(snap, opts) {
 
   if (snap.state === 'RUNNING' || snap.state === 'PREPARE') {
     const preparing = snap.state === 'PREPARE' || isPreparingStage(snap.stageCode);
-    const icon = preparing ? '$(sync~spin)' : '$(layers)';
+    const icon = preparing ? '$(sync~spin)' : baseIcon;
     const parts = [];
     if (snap.percent !== null) {
       parts.push(`${icon} ${shortLabel} ${snap.percent}%`);
@@ -126,8 +151,7 @@ function buildStatusText(snap, opts) {
     return parts.join(' · ');
   }
 
-  // IDLE or other connected state
-  const parts = [`$(layers) ${shortLabel} Rảnh`];
+  const parts = [`${baseIcon} ${shortLabel} Rảnh`];
   if (temps) parts.push(temps);
   return parts.join(' · ');
 }
@@ -137,9 +161,9 @@ function buildTooltip(snap) {
   md.isTrusted = true;
   md.supportThemeIcons = true;
 
-  if (!snap.host || !snap.serial || !snap.tokenPresent) {
+  if (!snap.configured) {
     md.appendMarkdown('### $(tools) Bambu Lab Printer Status Bar\n\n');
-    md.appendMarkdown('Chưa có thông tin kết nối máy in (IP LAN, Serial hoặc Access Code).\n\n');
+    md.appendMarkdown('Chưa có thông tin kết nối máy in (LAN hoặc Bambu Cloud).\n\n');
     md.appendMarkdown('[$(tools) Mở Setup Wizard cài đặt lần đầu](command:bambuStatus.setupWizard)');
     return md;
   }
@@ -147,21 +171,32 @@ function buildTooltip(snap) {
   const titleName = snap.printerName
     ? `Bambu Lab ${snap.model} (${snap.printerName})`
     : `Bambu Lab ${snap.model}`;
+  const titleIcon = snap.transport === 'cloud' ? '$(cloud)' : '$(layers)';
 
-  md.appendMarkdown(`### $(layers) ${titleName} — ${stateBadge(snap)}\n\n`);
+  md.appendMarkdown(`### ${titleIcon} ${titleName} — ${stateBadge(snap)}\n\n`);
 
   if (!snap.connected) {
-    md.appendMarkdown(`**Trạng thái:** Không kết nối được tới \`${snap.host || 'chưa cấu hình'}\`\n\n`);
+    const target = snap.connectionMode === 'cloud'
+      ? snap.cloudBroker
+      : (snap.host || snap.cloudBroker || 'chưa cấu hình');
+    md.appendMarkdown(`**Chế độ:** ${modeLabel(snap.connectionMode)} · **Đích:** \`${target}\`\n\n`);
     if (snap.error) {
       md.appendMarkdown(`_Chi tiết:_ ${snap.error}\n\n`);
     }
-    md.appendMarkdown(
-      `---\n[$(refresh) Kết nối lại](command:bambuStatus.refresh) · [$(radio-tower) Quét LAN](command:bambuStatus.rediscover) · [$(tools) Setup Wizard](command:bambuStatus.setupWizard)`,
-    );
+    const actions = ['[$(refresh) Kết nối lại](command:bambuStatus.refresh)'];
+    if (snap.cloudAuthExpired || !snap.hasCloudConfig) {
+      actions.push('[$(cloud) Đăng nhập Bambu Cloud](command:bambuStatus.cloudLogin)');
+    }
+    if (snap.connectionMode !== 'cloud') {
+      actions.push('[$(radio-tower) Quét LAN](command:bambuStatus.rediscover)');
+    }
+    actions.push('[$(tools) Setup Wizard](command:bambuStatus.setupWizard)');
+    md.appendMarkdown(`---\n${actions.join(' · ')}`);
     return md;
   }
 
   if (!snap.hasData) {
+    md.appendMarkdown(`**Kết nối:** ${transportLabel(snap)}\n\n`);
     md.appendMarkdown('_Đang nhận dữ liệu từ máy in..._');
     return md;
   }
@@ -220,11 +255,11 @@ function buildTooltip(snap) {
   const timeStr = snap.lastUpdated
     ? snap.lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     : '--:--:--';
-  const metaParts = [snap.host];
+  const metaParts = [transportLabel(snap)];
   if (snap.wifiSignal) metaParts.push(`Wi-Fi ${snap.wifiSignal}`);
   if (snap.firmware) metaParts.push(`FW ${snap.firmware}`);
   md.appendMarkdown(
-    `---\n_${metaParts.join(' · ')} · Live ${timeStr} (0 token)_  \n[$(refresh) Làm mới](command:bambuStatus.refresh) · [$(radio-tower) Quét LAN](command:bambuStatus.rediscover) · [$(tools) Setup Wizard](command:bambuStatus.setupWizard) · [$(gear) Cài đặt](command:workbench.action.openSettings?%22bambuStatus%22)`,
+    `---\n_${metaParts.join(' · ')} · Live ${timeStr} (0 token)_  \n[$(refresh) Làm mới](command:bambuStatus.refresh) · [$(arrow-swap) Chế độ](command:bambuStatus.switchConnectionMode) · [$(tools) Setup Wizard](command:bambuStatus.setupWizard) · [$(gear) Cài đặt](command:workbench.action.openSettings?%22bambuStatus%22)`,
   );
 
   return md;
@@ -236,12 +271,15 @@ function buildTooltip(snap) {
 function activate(context) {
   let statusBarItem = null;
   let client = null;
+  let cloudSession = null;
   let lastSnapshot = null;
   let prevGcodeState = null;
 
   function readSettings() {
     const cfg = vscode.workspace.getConfiguration('bambuStatus');
     return {
+      connectionMode: normalizeConnectionMode(cfg.get('connectionMode', 'auto')),
+      cloudRegion: normalizeRegion(cfg.get('cloudRegion', 'global')),
       alignment: cfg.get('alignment', 'right') === 'left'
         ? vscode.StatusBarAlignment.Left
         : vscode.StatusBarAlignment.Right,
@@ -259,6 +297,21 @@ function activate(context) {
     };
   }
 
+  function buildFullConfig(extraOverrides = null) {
+    const settings = readSettings();
+    const base = resolvePrinterConfig(extraOverrides || settings.overrides);
+    return {
+      ...base,
+      connectionMode: extraOverrides && extraOverrides.connectionMode
+        ? normalizeConnectionMode(extraOverrides.connectionMode)
+        : settings.connectionMode,
+      cloudRegion: (cloudSession && cloudSession.region) || settings.cloudRegion,
+      cloudToken: (cloudSession && cloudSession.accessToken) || '',
+      cloudUsername: (cloudSession && cloudSession.username) || '',
+      cloudEmail: (cloudSession && cloudSession.email) || '',
+    };
+  }
+
   function createStatusBar() {
     if (statusBarItem) {
       statusBarItem.dispose();
@@ -272,26 +325,23 @@ function activate(context) {
     context.subscriptions.push(statusBarItem);
   }
 
-  function enrichSnapshot(rawSnap) {
-    const tokenPresent = Boolean(client && client.config && client.config.token);
-    return { ...rawSnap, tokenPresent };
-  }
-
-  function applySnapshot(rawSnap) {
+  function applySnapshot(snap) {
     if (!statusBarItem) return;
-    const snap = enrichSnapshot(rawSnap);
     const settings = readSettings();
-    const configured = Boolean(snap.host && snap.serial && snap.tokenPresent);
-    statusBarItem.command = configured ? 'bambuStatus.showDetails' : 'bambuStatus.setupWizard';
+    statusBarItem.command = snap.configured
+      ? (snap.cloudAuthExpired && !snap.hasLanConfig ? 'bambuStatus.cloudLogin' : 'bambuStatus.showDetails')
+      : 'bambuStatus.setupWizard';
     statusBarItem.text = buildStatusText(snap, settings);
     statusBarItem.tooltip = buildTooltip(snap);
 
-    if (!configured) {
+    if (!snap.configured) {
       statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
       return;
     }
 
-    if (snap.connected && (snap.printError || snap.state === 'FAILED')) {
+    if (snap.cloudAuthExpired && !snap.connected) {
+      statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+    } else if (snap.connected && (snap.printError || snap.state === 'FAILED')) {
       statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
     } else if (snap.connected && (snap.state === 'PAUSE' || (snap.hms && snap.hms.length > 0))) {
       statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
@@ -299,7 +349,6 @@ function activate(context) {
       statusBarItem.backgroundColor = undefined;
     }
 
-    // State transition notifications (only after live RUNNING -> FINISH/FAILED/PAUSE)
     if (settings.notifyOnFinish && snap.connected && snap.hasData) {
       if (prevGcodeState === 'RUNNING' && snap.state === 'FINISH') {
         const job = snap.filename ? `: ${snap.filename}` : '';
@@ -318,9 +367,10 @@ function activate(context) {
     }
   }
 
-  function startClient() {
-    const settings = readSettings();
-    const printerCfg = resolvePrinterConfig(settings.overrides);
+  async function initClient() {
+    cloudSession = await loadCloudSession(context);
+    const printerCfg = buildFullConfig();
+
     client = new BambuLanClient(printerCfg);
     client.on('update', (snap) => {
       lastSnapshot = snap;
@@ -328,7 +378,7 @@ function activate(context) {
     });
     client.start();
 
-    if (!isConfigComplete(printerCfg)) {
+    if (!client.isConfigured()) {
       const alreadyPrompted = context.globalState
         ? Boolean(context.globalState.get('bambuStatus.wizardPrompted'))
         : false;
@@ -338,7 +388,7 @@ function activate(context) {
         }
         void vscode.window
           .showInformationMessage(
-            'Bambu Lab Printer Status Bar chưa được cấu hình. Mở Setup Wizard để tự động quét máy in trong mạng LAN?',
+            'Bambu Lab Printer Status Bar chưa được cấu hình. Mở Setup Wizard để cài đặt (hỗ trợ cả LAN và Bambu Cloud)?',
             'Mở Setup Wizard',
             'Để sau',
           )
@@ -355,34 +405,37 @@ function activate(context) {
       void context.globalState.update('bambuStatus.wizardCompleted', true);
     }
 
-    // Background one-shot SSDP query to enrich friendly name & firmware (and find IP if missing)
-    void discoverPrintersSsdp(printerCfg.serial, 3500).then((found) => {
-      if (!client || found.length === 0) return;
-      const match = printerCfg.serial
-        ? found.find((d) => d.serial === printerCfg.serial)
-        : found[0];
-      if (match) {
-        client.discoveredInfo = match;
-        if (!client.config.host && match.host) {
-          client.config.host = match.host;
-          client.reconnectNow();
-        } else if (lastSnapshot) {
-          lastSnapshot = client.getSnapshot();
-          applySnapshot(lastSnapshot);
+    // Background one-shot SSDP query when LAN is enabled to enrich name & firmware
+    if (printerCfg.connectionMode !== 'cloud') {
+      void discoverPrintersSsdp(printerCfg.serial, 4000).then((found) => {
+        if (!client || found.length === 0) return;
+        const match = printerCfg.serial
+          ? found.find((d) => d.serial === printerCfg.serial)
+          : found[0];
+        if (match) {
+          client.discoveredInfo = match;
+          if (!client.config.host && match.host) {
+            client.config.host = match.host;
+            client.reconnectNow();
+          } else if (lastSnapshot) {
+            lastSnapshot = client.getSnapshot();
+            applySnapshot(lastSnapshot);
+          }
         }
-      }
-    });
+      });
+    }
   }
 
   createStatusBar();
-  startClient();
+  void initClient();
 
   context.subscriptions.push(
     vscode.commands.registerCommand('bambuStatus.setupWizard', async () => {
       await runSetupWizard(context, {
-        onSaved: (saved) => {
+        onSaved: (saved, newCloudSession) => {
+          cloudSession = newCloudSession || null;
           if (client) {
-            client.updateConfig(resolvePrinterConfig(saved));
+            client.updateConfig(buildFullConfig(saved));
           }
           createStatusBar();
           if (client) {
@@ -393,14 +446,101 @@ function activate(context) {
       });
     }),
 
+    vscode.commands.registerCommand('bambuStatus.cloudLogin', async () => {
+      const settings = readSettings();
+      const loginOut = await runCloudLoginFlow(context, settings.cloudRegion);
+      if (!loginOut) return;
+      cloudSession = loginOut.session;
+      await vscode.workspace
+        .getConfiguration('bambuStatus')
+        .update('cloudRegion', cloudSession.region, vscode.ConfigurationTarget.Global);
+
+      // If no serial is configured yet and Cloud returned a printer, fill it automatically
+      const cfg = vscode.workspace.getConfiguration('bambuStatus');
+      if (!cfg.get('serial') && loginOut.devices.length > 0) {
+        const dev = loginOut.devices[0];
+        await cfg.update('serial', dev.serial, vscode.ConfigurationTarget.Global);
+        if (!cfg.get('model') && dev.model) {
+          await cfg.update('model', dev.model.toLowerCase(), vscode.ConfigurationTarget.Global);
+        }
+      }
+
+      if (client) {
+        client.cloudAuthExpired = false;
+        client.updateConfig(buildFullConfig());
+        client.reconnectNow();
+      }
+      const who = cloudSession.email || cloudSession.username;
+      void vscode.window.showInformationMessage(
+        `Đã đăng nhập Bambu Cloud (${who} · ${getRegionInfo(cloudSession.region).label})!`,
+      );
+    }),
+
+    vscode.commands.registerCommand('bambuStatus.cloudLogout', async () => {
+      await clearCloudSession(context);
+      cloudSession = null;
+      if (client) {
+        client.updateConfig(buildFullConfig());
+      }
+      void vscode.window.showInformationMessage('Đã đăng xuất và xoá token Bambu Cloud khỏi SecretStorage.');
+    }),
+
+    vscode.commands.registerCommand('bambuStatus.switchConnectionMode', async () => {
+      const currentMode = readSettings().connectionMode;
+      const pick = await vscode.window.showQuickPick(
+        [
+          {
+            label: '$(globe) Auto: LAN → Bambu Cloud',
+            description: currentMode === 'auto' ? 'Đang dùng' : 'Ở nhà dùng LAN, ra ngoài tự sang Cloud',
+            mode: 'auto',
+          },
+          {
+            label: '$(home) Chỉ mạng LAN',
+            description: currentMode === 'lan' ? 'Đang dùng' : 'Kết nối trực tiếp IP nội bộ',
+            mode: 'lan',
+          },
+          {
+            label: '$(cloud) Chỉ Bambu Cloud',
+            description: currentMode === 'cloud' ? 'Đang dùng' : 'Kết nối qua Internet (us/cn.mqtt.bambulab.com)',
+            mode: 'cloud',
+          },
+        ],
+        {
+          title: 'Bambu Lab — Chế độ kết nối',
+          placeHolder: 'Chọn chế độ kết nối mong muốn',
+        },
+      );
+      if (!pick) return;
+
+      if ((pick.mode === 'cloud' || pick.mode === 'auto') && !cloudSession && pick.mode === 'cloud') {
+        const loginOut = await runCloudLoginFlow(context, readSettings().cloudRegion);
+        if (!loginOut) return;
+        cloudSession = loginOut.session;
+      }
+
+      await vscode.workspace
+        .getConfiguration('bambuStatus')
+        .update('connectionMode', pick.mode, vscode.ConfigurationTarget.Global);
+
+      if (client) {
+        client.updateConfig(buildFullConfig({ ...readSettings().overrides, connectionMode: pick.mode }));
+      }
+      void vscode.window.showInformationMessage(`Đã chuyển sang chế độ: ${modeLabel(pick.mode)}`);
+    }),
+
     vscode.commands.registerCommand('bambuStatus.refresh', () => {
       if (!client) return;
-      const settings = readSettings();
-      client.updateConfig(resolvePrinterConfig(settings.overrides));
+      client.updateConfig(buildFullConfig());
       if (statusBarItem) {
         statusBarItem.text = `$(sync~spin) ${lastSnapshot?.model || 'Bambu'}...`;
       }
-      client.requestPushAll();
+      if (client.activeTransport === 'cloud' && client.config.connectionMode === 'auto') {
+        void client.checkLanReturn().then((switched) => {
+          if (!switched && client) client.requestPushAll();
+        });
+      } else {
+        client.requestPushAll();
+      }
     }),
 
     vscode.commands.registerCommand('bambuStatus.rediscover', async () => {
@@ -408,7 +548,7 @@ function activate(context) {
       if (statusBarItem) {
         statusBarItem.text = '$(sync~spin) Đang quét LAN...';
       }
-      const discovered = await discoverPrintersSsdp(client.config.serial, 4000);
+      const discovered = await discoverPrintersSsdp(client.config.serial, 5000);
       const match = client.config.serial
         ? discovered.find((d) => d.serial === client.config.serial) || discovered[0]
         : discovered[0];
@@ -416,7 +556,7 @@ function activate(context) {
         client.discoveredInfo = match;
         client.config.host = match.host;
         if (!client.config.serial && match.serial) client.config.serial = match.serial;
-        client.reconnectNow();
+        client.reconnectNow('lan');
         void vscode.window.showInformationMessage(
           `Tìm thấy máy in ${match.name || match.model} tại ${match.host}`,
         );
@@ -427,14 +567,14 @@ function activate(context) {
     }),
 
     vscode.commands.registerCommand('bambuStatus.showDetails', async () => {
-      if (client) client.requestPushAll();
+      if (client && client.connected) client.requestPushAll();
       const snap = client ? client.getSnapshot() : lastSnapshot;
       const items = [];
 
       if (snap && snap.connected && snap.hasData) {
         items.push({
           label: `${stateBadge(snap)} — Bambu Lab ${snap.model}${snap.printerName ? ` (${snap.printerName})` : ''}`,
-          description: snap.stageLabel && snap.stageCode !== 255 ? snap.stageLabel : snap.host,
+          description: transportLabel(snap),
           detail: snap.filename ? `File: ${snap.filename}` : `Serial: ${snap.serial}`,
           action: 'refresh',
         });
@@ -469,16 +609,35 @@ function activate(context) {
       } else {
         items.push({
           label: '$(debug-disconnect) Máy in đang Offline hoặc chưa kết nối',
-          description: snap?.host || 'Chưa cấu hình',
-          detail: snap?.error || 'Kiểm tra máy in đã bật và cùng mạng LAN',
+          description: modeLabel(snap?.connectionMode || 'auto'),
+          detail: snap?.error || 'Kiểm tra máy in đã bật hoặc đăng nhập Bambu Cloud để xem từ xa',
           action: 'refresh',
         });
       }
 
       items.push(
-        { label: '$(refresh) Làm mới ngay (pushall)', description: 'Kết nối trực tiếp LAN MQTT (0 token)', action: 'refresh' },
+        { label: '$(refresh) Làm mới ngay (pushall)', description: 'Cập nhật tức thì (0 token)', action: 'refresh' },
+        {
+          label: `$(arrow-swap) Chế độ kết nối: ${modeLabel(snap?.connectionMode || 'auto')}`,
+          description: 'Chuyển giữa Auto (LAN → Cloud) / Chỉ LAN / Chỉ Cloud',
+          action: 'switchMode',
+        },
+        cloudSession
+          ? {
+              label: `$(cloud) Bambu Cloud: Đã đăng nhập (${cloudSession.email || cloudSession.username})`,
+              description: 'Bấm để đăng nhập lại hoặc đổi tài khoản',
+              action: 'cloudLogin',
+            }
+          : {
+              label: '$(cloud) Đăng nhập Bambu Cloud (xem từ xa ngoài LAN)',
+              description: 'Lưu token mã hoá trong SecretStorage',
+              action: 'cloudLogin',
+            },
+        ...(cloudSession
+          ? [{ label: '$(sign-out) Đăng xuất Bambu Cloud', description: 'Xoá token Cloud khỏi SecretStorage', action: 'cloudLogout' }]
+          : []),
         { label: '$(radio-tower) Quét lại IP máy in qua LAN (SSDP)', description: 'Dùng khi router đổi IP máy in', action: 'rediscover' },
-        { label: '$(tools) Setup Wizard (Cài đặt lần đầu / Đổi máy in)', description: 'Quét LAN, nhập Access Code & test kết nối', action: 'wizard' },
+        { label: '$(tools) Setup Wizard (Cài đặt lần đầu / Đổi máy in)', description: 'Cài đặt LAN + Bambu Cloud & test kết nối', action: 'wizard' },
         { label: '$(gear) Cài đặt thanh trạng thái', description: 'Mở Settings: bambuStatus', action: 'settings' },
       );
 
@@ -489,6 +648,12 @@ function activate(context) {
 
       if (picked?.action === 'refresh') {
         await vscode.commands.executeCommand('bambuStatus.refresh');
+      } else if (picked?.action === 'switchMode') {
+        await vscode.commands.executeCommand('bambuStatus.switchConnectionMode');
+      } else if (picked?.action === 'cloudLogin') {
+        await vscode.commands.executeCommand('bambuStatus.cloudLogin');
+      } else if (picked?.action === 'cloudLogout') {
+        await vscode.commands.executeCommand('bambuStatus.cloudLogout');
       } else if (picked?.action === 'rediscover') {
         await vscode.commands.executeCommand('bambuStatus.rediscover');
       } else if (picked?.action === 'wizard') {
@@ -506,6 +671,8 @@ function activate(context) {
         if (lastSnapshot) applySnapshot(lastSnapshot);
       }
       if (
+        e.affectsConfiguration('bambuStatus.connectionMode') ||
+        e.affectsConfiguration('bambuStatus.cloudRegion') ||
         e.affectsConfiguration('bambuStatus.host') ||
         e.affectsConfiguration('bambuStatus.serial') ||
         e.affectsConfiguration('bambuStatus.token') ||
@@ -513,7 +680,7 @@ function activate(context) {
         e.affectsConfiguration('bambuStatus.printerName')
       ) {
         if (client) {
-          client.updateConfig(resolvePrinterConfig(readSettings().overrides));
+          client.updateConfig(buildFullConfig());
         }
       }
     }),
@@ -522,11 +689,13 @@ function activate(context) {
       if (state.focused && client) {
         if (!client.connected) {
           client.reconnectNow();
+        } else if (client.activeTransport === 'cloud' && client.config.connectionMode === 'auto') {
+          void client.checkLanReturn();
+          const ageMs = client.lastUpdated ? Date.now() - client.lastUpdated.getTime() : Infinity;
+          if (ageMs > 60000) client.requestPushAll();
         } else {
           const ageMs = client.lastUpdated ? Date.now() - client.lastUpdated.getTime() : Infinity;
-          if (ageMs > 15000) {
-            client.requestPushAll();
-          }
+          if (ageMs > 15000) client.requestPushAll();
         }
       }
     }),

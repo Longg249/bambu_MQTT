@@ -2,7 +2,7 @@
   "name": "bambu-printer-statusbar",
   "displayName": "Bambu Lab Printer Status Bar",
   "description": "Display real-time Bambu Lab 3D printer status (progress, layer, ETA, nozzle/bed temps, errors) directly on the bottom Status Bar of Antigravity IDE.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "publisher": "local",
   "repository": {
     "type": "git",
@@ -25,6 +25,18 @@
         "title": "Bambu Printer: Setup Wizard (Cài đặt lần đầu)"
       },
       {
+        "command": "bambuStatus.cloudLogin",
+        "title": "Bambu Printer: Đăng nhập Bambu Cloud"
+      },
+      {
+        "command": "bambuStatus.cloudLogout",
+        "title": "Bambu Printer: Đăng xuất Bambu Cloud"
+      },
+      {
+        "command": "bambuStatus.switchConnectionMode",
+        "title": "Bambu Printer: Chuyển chế độ kết nối (Auto / LAN / Cloud)"
+      },
+      {
         "command": "bambuStatus.refresh",
         "title": "Bambu Printer: Refresh Status"
       },
@@ -40,6 +52,25 @@
     "configuration": {
       "title": "Bambu Lab Printer Status Bar",
       "properties": {
+        "bambuStatus.connectionMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "lan",
+            "cloud"
+          ],
+          "default": "auto",
+          "description": "Connection transport: 'auto' prefers direct LAN and falls back to Bambu Cloud when away from home; 'lan' uses LAN only; 'cloud' uses Bambu Cloud MQTT only."
+        },
+        "bambuStatus.cloudRegion": {
+          "type": "string",
+          "enum": [
+            "global",
+            "cn"
+          ],
+          "default": "global",
+          "description": "Bambu Cloud server region ('global' -> us.mqtt.bambulab.com, 'cn' -> cn.mqtt.bambulab.com)."
+        },
         "bambuStatus.alignment": {
           "type": "string",
           "enum": [
