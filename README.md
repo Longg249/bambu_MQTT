@@ -13,6 +13,9 @@ Extension thanh trạng thái dưới cùng (**Status Bar**) cho **Antigravity I
 - **Rê chuột lên (Tooltip chi tiết):** Tên máy in, tên file đang in, thanh tiến độ, layer hiện tại/tổng layer, giờ dự kiến hoàn tất, giai đoạn, tốc độ, nhiệt độ đầu phun & bàn in, sợi nhựa (cuộn ngoài / AMS), tín hiệu Wi-Fi & Firmware.
 - **Click vào thanh trạng thái:** Mở menu nhanh để làm mới (`pushall`), quét lại IP LAN (SSDP) hoặc mở phần cài đặt.
 - **Thông báo khi in xong / tạm dừng / lỗi** *(có thể tắt trong Settings)*.
+- **Setup Wizard cài đặt lần đầu (`bambuStatus.setupWizard`):**
+  - Tự động gợi ý mở Wizard khi cài lần đầu mà chưa có cấu hình (hoặc chạy bất cứ lúc nào từ `Ctrl+Shift+P` → **`Bambu Printer: Setup Wizard (Cài đặt lần đầu)`** / click trên thanh trạng thái).
+  - Tự quét máy in trong mạng LAN qua SSDP, tự phát hiện Access Code cục bộ (nếu có), kiểm tra kết nối TLS MQTT trực tiếp và lưu vào User Settings.
 - **Tự động kết nối & không lưu mật khẩu trong mã nguồn:**
   - Tự đọc `PRINTER_HOST`, `BAMBU_SERIAL`, `BAMBU_TOKEN`, `BAMBU_MODEL` từ `~/.gemini/config/mcp_config.json` (nếu có).
   - Dự phòng tự đọc `access_code` từ `BambuStudio.conf` và tự quét lại IP qua LAN SSDP (`UDP 2021`) khi router đổi IP.
@@ -26,6 +29,7 @@ Extension thanh trạng thái dưới cùng (**Status Bar**) cho **Antigravity I
 bambu-statusbar/
 ├── package.json            # Manifest & khai báo cấu hình extension
 ├── extension.js            # Giao diện Status Bar, Tooltip, QuickPick, thông báo
+├── setupWizard.js          # Setup Wizard 4 bước cài đặt lần đầu + test kết nối live
 ├── bambuMqtt.js            # Client TLS MQTT 3.1.1 thuần Node + SSDP + đọc cấu hình
 ├── package-vsix.ps1        # Script đóng gói file .vsix (không cần vsce)
 ├── install-antigravity.ps1 # Script build & cài nhanh vào Antigravity IDE
@@ -38,16 +42,16 @@ bambu-statusbar/
 
 ### 1. Cài trực tiếp từ file `.vsix` (Nhanh nhất)
 
-Tải `bambu-printer-statusbar-1.0.0.vsix` tại mục [Releases](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy lệnh:
+Tải `bambu-printer-statusbar-1.1.0.vsix` tại mục [Releases](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy lệnh:
 
 **Antigravity IDE (Windows PowerShell):**
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-1.0.0.vsix --force
+& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-1.1.0.vsix --force
 ```
 
 **VS Code:**
 ```bash
-code --install-extension bambu-printer-statusbar-1.0.0.vsix --force
+code --install-extension bambu-printer-statusbar-1.1.0.vsix --force
 ```
 
 ### 2. Tự build & cài từ mã nguồn (Windows PowerShell)

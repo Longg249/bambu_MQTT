@@ -2,7 +2,7 @@
   "name": "bambu-printer-statusbar",
   "displayName": "Bambu Lab Printer Status Bar",
   "description": "Display real-time Bambu Lab 3D printer status (progress, layer, ETA, nozzle/bed temps, errors) directly on the bottom Status Bar of Antigravity IDE.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "local",
   "repository": {
     "type": "git",
@@ -20,6 +20,10 @@
   "main": "./extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "bambuStatus.setupWizard",
+        "title": "Bambu Printer: Setup Wizard (Cài đặt lần đầu)"
+      },
       {
         "command": "bambuStatus.refresh",
         "title": "Bambu Printer: Refresh Status"

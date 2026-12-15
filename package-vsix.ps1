@@ -57,6 +57,7 @@ try {
   Add-FileEntry $zip 'extension/package.json' (Join-Path $root 'package.json')
   Add-FileEntry $zip 'extension/extension.js' (Join-Path $root 'extension.js')
   Add-FileEntry $zip 'extension/bambuMqtt.js' (Join-Path $root 'bambuMqtt.js')
+  Add-FileEntry $zip 'extension/setupWizard.js' (Join-Path $root 'setupWizard.js')
   Add-FileEntry $zip 'extension/README.md' (Join-Path $root 'README.md')
 } finally {
   $zip.Dispose()

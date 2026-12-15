@@ -71,6 +71,67 @@ const SPEED_LEVELS = {
   4: 'Siêu tốc (166%)',
 };
 
+const MODEL_OPTIONS = [
+  { code: 'a1', label: 'Bambu Lab A1' },
+  { code: 'a1mini', label: 'Bambu Lab A1 Mini' },
+  { code: 'p1s', label: 'Bambu Lab P1S' },
+  { code: 'p1p', label: 'Bambu Lab P1P' },
+  { code: 'p2s', label: 'Bambu Lab P2S' },
+  { code: 'x1c', label: 'Bambu Lab X1 Carbon (X1C)' },
+  { code: 'x1e', label: 'Bambu Lab X1E' },
+  { code: 'h2d', label: 'Bambu Lab H2D' },
+  { code: 'h2dpro', label: 'Bambu Lab H2D Pro' },
+  { code: 'h2s', label: 'Bambu Lab H2S' },
+  { code: 'h2c', label: 'Bambu Lab H2C' },
+  { code: 'x2d', label: 'Bambu Lab X2D' },
+];
+
+const MODEL_CODE_MAP = {
+  a1: 'a1',
+  n2s: 'a1',
+  a1mini: 'a1mini',
+  'a1 mini': 'a1mini',
+  n1: 'a1mini',
+  p1p: 'p1p',
+  c11: 'p1p',
+  p1s: 'p1s',
+  c12: 'p1s',
+  p2s: 'p2s',
+  x1c: 'x1c',
+  'bl-p001': 'x1c',
+  x1e: 'x1e',
+  c13: 'x1e',
+  h2d: 'h2d',
+  o1d: 'h2d',
+  h2dpro: 'h2dpro',
+  o1e: 'h2dpro',
+  h2s: 'h2s',
+  o1s: 'h2s',
+  h2c: 'h2c',
+  o1c: 'h2c',
+  o1c2: 'h2c',
+  x2d: 'x2d',
+};
+
+function normalizeModelCode(rawModel) {
+  if (!rawModel) return '';
+  const key = String(rawModel).trim().toLowerCase();
+  if (MODEL_CODE_MAP[key]) return MODEL_CODE_MAP[key];
+  if (key.includes('a1 mini')) return 'a1mini';
+  if (key.includes('a1')) return 'a1';
+  if (key.includes('p1s')) return 'p1s';
+  if (key.includes('p1p')) return 'p1p';
+  if (key.includes('p2s')) return 'p2s';
+  if (key.includes('x1c') || key.includes('x1 carbon')) return 'x1c';
+  if (key.includes('x1e')) return 'x1e';
+  if (key.includes('h2d pro')) return 'h2dpro';
+  if (key.includes('h2d')) return 'h2d';
+  if (key.includes('h2s')) return 'h2s';
+  if (key.includes('h2c')) return 'h2c';
+  if (key.includes('x2d')) return 'x2d';
+  return key;
+}
+
 function formatModelLabel(rawModel) {
   if (!rawModel) return 'Bambu';
   const key = String(rawModel).trim().toLowerCase();
@@ -104,6 +165,75 @@ function readJsonStripMd5(filePath) {
   let text = fs.readFileSync(filePath, 'utf8');
   text = text.replace(/^\uFEFF/, '').replace(/\r?\n# MD5 checksum.*$/s, '');
   return JSON.parse(text);
+}
+
+/**
+ * Inspects local config files (mcp_config.json and BambuStudio.conf) for Setup Wizard autofill.
+ * Never throws; returns structured candidates without logging tokens.
+ */
+function findLocalSources() {
+  const result = { mcp: null, studio: [] };
+
+  try {
+    const mcpPath = path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+    if (fs.existsSync(mcpPath)) {
+      const mcp = JSON.parse(fs.readFileSync(mcpPath, 'utf8'));
+      const servers = mcp && mcp.mcpServers ? mcp.mcpServers : {};
+      let env = null;
+      if (servers['bambu-printer'] && servers['bambu-printer'].env) {
+        env = servers['bambu-printer'].env;
+      } else {
+        for (const [name, def] of Object.entries(servers)) {
+          if (/bambu/i.test(name) && def && def.env) {
+            env = def.env;
+            break;
+          }
+        }
+      }
+      if (env) {
+        result.mcp = {
+          host: String(env.PRINTER_HOST || env.BAMBU_PRINTER_HOST || '').trim(),
+          serial: String(env.BAMBU_SERIAL || env.BAMBU_PRINTER_SERIAL || '').trim(),
+          token: String(env.BAMBU_TOKEN || env.BAMBU_PRINTER_ACCESS_TOKEN || '').trim(),
+          model: normalizeModelCode(env.BAMBU_MODEL || env.BAMBU_PRINTER_MODEL || ''),
+          source: 'mcp_config.json',
+        };
+      }
+    }
+  } catch {
+    // Ignore unreadable mcp_config.json
+  }
+
+  try {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    const studioPath = process.platform === 'win32'
+      ? path.join(appData, 'BambuStudio', 'BambuStudio.conf')
+      : process.platform === 'darwin'
+        ? path.join(os.homedir(), 'Library', 'Application Support', 'BambuStudio', 'BambuStudio.conf')
+        : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'BambuStudio', 'BambuStudio.conf');
+
+    const studio = readJsonStripMd5(studioPath);
+    if (studio) {
+      const codeMap = {
+        ...(studio.user_access_code || {}),
+        ...(studio.access_code || {}),
+      };
+      const presetModel = normalizeModelCode(studio.presets && studio.presets.machine);
+      for (const [serial, code] of Object.entries(codeMap)) {
+        if (!serial) continue;
+        result.studio.push({
+          serial: String(serial).trim(),
+          token: String(code || '').trim(),
+          model: presetModel,
+          source: 'BambuStudio.conf',
+        });
+      }
+    }
+  } catch {
+    // Ignore unreadable BambuStudio.conf
+  }
+
+  return result;
 }
 
 /**
@@ -717,10 +847,155 @@ class BambuLanClient extends EventEmitter {
   }
 }
 
+/**
+ * One-shot live TLS MQTT 3.1.1 handshake + initial telemetry check for Setup Wizard.
+ * Resolves to { ok, error, state, percent, nozzle, bed, filename }.
+ */
+function testPrinterConnection({ host, serial, token }, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    if (!host || !serial || !token) {
+      resolve({ ok: false, error: 'Thiếu IP LAN, Serial hoặc Access Code' });
+      return;
+    }
+
+    let settled = false;
+    let rxBuffer = Buffer.alloc(0);
+    let connAcked = false;
+    let dataTimer = null;
+    const printState = {};
+
+    const sock = tls.connect({
+      host: String(host).trim(),
+      port: 8883,
+      rejectUnauthorized: false,
+      timeout: timeoutMs,
+    });
+
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(overallTimer);
+      if (dataTimer) clearTimeout(dataTimer);
+      sock.removeAllListeners();
+      if (connAcked) {
+        try { sock.write(DISCONNECT_PACKET); } catch { /* noop */ }
+      }
+      try { sock.destroy(); } catch { /* noop */ }
+      resolve(res);
+    };
+
+    const overallTimer = setTimeout(() => {
+      if (connAcked) {
+        finish({ ok: true, state: 'CONNECTED', hasTelemetry: false });
+      } else {
+        finish({ ok: false, error: `Quá thời gian chờ kết nối tới ${host}:8883` });
+      }
+    }, timeoutMs);
+
+    sock.on('secureConnect', () => {
+      const clientId = `agy-bambu-test-${Math.random().toString(16).slice(2, 10)}`;
+      try {
+        sock.write(buildConnectPacket(clientId, 'bblp', String(token).trim(), 15));
+      } catch (e) {
+        finish({ ok: false, error: e.message });
+      }
+    });
+
+    sock.on('data', (chunk) => {
+      rxBuffer = rxBuffer.length === 0 ? chunk : Buffer.concat([rxBuffer, chunk]);
+      try {
+        let pkt;
+        while ((pkt = decodeNextPacket(rxBuffer)) !== null) {
+          rxBuffer = rxBuffer.subarray(pkt.bytesRead);
+          if (pkt.type === 2) {
+            const rc = pkt.payload.length >= 2 ? pkt.payload[1] : 255;
+            if (rc !== 0) {
+              const reasons = {
+                4: 'Sai định dạng tài khoản MQTT',
+                5: 'Sai LAN Access Code (máy in từ chối xác thực)',
+              };
+              finish({ ok: false, error: reasons[rc] || `Máy in từ chối kết nối MQTT (mã ${rc})` });
+              return;
+            }
+            connAcked = true;
+            sock.write(buildSubscribePacket(1, `device/${String(serial).trim()}/report`));
+            sock.write(buildPublishPacket(`device/${String(serial).trim()}/request`, {
+              pushing: { sequence_id: '1', command: 'pushall', version: 1, push_target: 1 },
+            }));
+            // Wait up to 2.5s for first telemetry frame; even if idle/quiet, CONNACK proves credentials work
+            dataTimer = setTimeout(() => {
+              finish({ ok: true, state: 'CONNECTED', hasTelemetry: false });
+            }, 2500);
+          } else if (pkt.type === 3) {
+            const p = pkt.payload;
+            if (p.length < 2) continue;
+            const topicLen = p.readUInt16BE(0);
+            let offset = 2 + topicLen;
+            const qos = (pkt.flags >> 1) & 0x03;
+            if (qos > 0) offset += 2;
+            if (offset >= p.length) continue;
+            try {
+              const parsed = JSON.parse(p.subarray(offset).toString('utf8'));
+              if (parsed && parsed.print && typeof parsed.print === 'object') {
+                mergePrintState(printState, parsed.print);
+                if (
+                  printState.gcode_state ||
+                  typeof printState.nozzle_temper === 'number' ||
+                  typeof printState.bed_temper === 'number'
+                ) {
+                  finish({
+                    ok: true,
+                    hasTelemetry: true,
+                    state: String(printState.gcode_state || 'CONNECTED').toUpperCase(),
+                    percent: typeof printState.mc_percent === 'number' ? Math.round(printState.mc_percent) : null,
+                    nozzle: typeof printState.nozzle_temper === 'number' ? printState.nozzle_temper : null,
+                    bed: typeof printState.bed_temper === 'number' ? printState.bed_temper : null,
+                    filename: printState.subtask_name || printState.gcode_file || '',
+                  });
+                  return;
+                }
+              }
+            } catch {
+              // Ignore non-JSON frame
+            }
+          }
+        }
+      } catch (e) {
+        finish({ ok: false, error: `Lỗi giải mã MQTT: ${e.message}` });
+      }
+    });
+
+    sock.on('timeout', () => {
+      finish({ ok: false, error: `Không kết nối được tới ${host}:8883 (máy in tắt hoặc sai IP)` });
+    });
+
+    sock.on('error', (err) => {
+      const code = err && err.code ? err.code : '';
+      if (code === 'ECONNREFUSED' || code === 'EHOSTUNREACH' || code === 'ETIMEDOUT') {
+        finish({ ok: false, error: `Không kết nối được tới ${host}:8883 (máy in đang tắt hoặc khác mạng LAN)` });
+      } else {
+        finish({ ok: false, error: err.message || 'Lỗi kết nối TLS/MQTT' });
+      }
+    });
+
+    sock.on('close', () => {
+      if (!settled) {
+        finish(connAcked
+          ? { ok: true, state: 'CONNECTED', hasTelemetry: false }
+          : { ok: false, error: 'Máy in đóng kết nối trước khi xác thực (kiểm tra lại Access Code)' });
+      }
+    });
+  });
+}
+
 module.exports = {
   BambuLanClient,
   resolvePrinterConfig,
+  findLocalSources,
   discoverPrintersSsdp,
+  testPrinterConnection,
   formatModelLabel,
+  normalizeModelCode,
   getStageLabel,
+  MODEL_OPTIONS,
 };

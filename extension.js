@@ -6,6 +6,7 @@ const {
   resolvePrinterConfig,
   discoverPrintersSsdp,
 } = require('./bambuMqtt');
+const { runSetupWizard } = require('./setupWizard');
 
 function formatDurationMin(mins) {
   if (mins === null || mins === undefined || !Number.isFinite(mins)) return '--';
@@ -62,7 +63,14 @@ function isPreparingStage(stageCode) {
   return stageCode > 0 && stageCode < 255 && stageCode !== 5 && stageCode !== 6 && stageCode !== 16;
 }
 
+function isConfigComplete(cfg) {
+  return Boolean(cfg && cfg.host && cfg.serial && cfg.token);
+}
+
 function buildStatusText(snap, opts) {
+  if (!snap.host || !snap.serial || !snap.tokenPresent) {
+    return '$(tools) Bambu: Cài đặt ngay';
+  }
   const customLabel = opts && opts.overrides && opts.overrides.printerName ? String(opts.overrides.printerName).trim() : '';
   const label = customLabel || snap.model || snap.printerName || 'Bambu';
   const shortLabel = label.length > 12 ? (snap.model || label.slice(0, 10)) : label;
@@ -129,6 +137,13 @@ function buildTooltip(snap) {
   md.isTrusted = true;
   md.supportThemeIcons = true;
 
+  if (!snap.host || !snap.serial || !snap.tokenPresent) {
+    md.appendMarkdown('### $(tools) Bambu Lab Printer Status Bar\n\n');
+    md.appendMarkdown('Chưa có thông tin kết nối máy in (IP LAN, Serial hoặc Access Code).\n\n');
+    md.appendMarkdown('[$(tools) Mở Setup Wizard cài đặt lần đầu](command:bambuStatus.setupWizard)');
+    return md;
+  }
+
   const titleName = snap.printerName
     ? `Bambu Lab ${snap.model} (${snap.printerName})`
     : `Bambu Lab ${snap.model}`;
@@ -141,7 +156,7 @@ function buildTooltip(snap) {
       md.appendMarkdown(`_Chi tiết:_ ${snap.error}\n\n`);
     }
     md.appendMarkdown(
-      `---\n[$(refresh) Kết nối lại](command:bambuStatus.refresh) · [$(radio-tower) Quét LAN](command:bambuStatus.rediscover) · [$(gear) Cài đặt](command:workbench.action.openSettings?%22bambuStatus%22)`,
+      `---\n[$(refresh) Kết nối lại](command:bambuStatus.refresh) · [$(radio-tower) Quét LAN](command:bambuStatus.rediscover) · [$(tools) Setup Wizard](command:bambuStatus.setupWizard)`,
     );
     return md;
   }
@@ -209,7 +224,7 @@ function buildTooltip(snap) {
   if (snap.wifiSignal) metaParts.push(`Wi-Fi ${snap.wifiSignal}`);
   if (snap.firmware) metaParts.push(`FW ${snap.firmware}`);
   md.appendMarkdown(
-    `---\n_${metaParts.join(' · ')} · Live ${timeStr} (0 token)_  \n[$(refresh) Làm mới](command:bambuStatus.refresh) · [$(radio-tower) Quét LAN](command:bambuStatus.rediscover) · [$(gear) Cài đặt](command:workbench.action.openSettings?%22bambuStatus%22)`,
+    `---\n_${metaParts.join(' · ')} · Live ${timeStr} (0 token)_  \n[$(refresh) Làm mới](command:bambuStatus.refresh) · [$(radio-tower) Quét LAN](command:bambuStatus.rediscover) · [$(tools) Setup Wizard](command:bambuStatus.setupWizard) · [$(gear) Cài đặt](command:workbench.action.openSettings?%22bambuStatus%22)`,
   );
 
   return md;
@@ -257,11 +272,24 @@ function activate(context) {
     context.subscriptions.push(statusBarItem);
   }
 
-  function applySnapshot(snap) {
+  function enrichSnapshot(rawSnap) {
+    const tokenPresent = Boolean(client && client.config && client.config.token);
+    return { ...rawSnap, tokenPresent };
+  }
+
+  function applySnapshot(rawSnap) {
     if (!statusBarItem) return;
+    const snap = enrichSnapshot(rawSnap);
     const settings = readSettings();
+    const configured = Boolean(snap.host && snap.serial && snap.tokenPresent);
+    statusBarItem.command = configured ? 'bambuStatus.showDetails' : 'bambuStatus.setupWizard';
     statusBarItem.text = buildStatusText(snap, settings);
     statusBarItem.tooltip = buildTooltip(snap);
+
+    if (!configured) {
+      statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+      return;
+    }
 
     if (snap.connected && (snap.printError || snap.state === 'FAILED')) {
       statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
@@ -300,6 +328,33 @@ function activate(context) {
     });
     client.start();
 
+    if (!isConfigComplete(printerCfg)) {
+      const alreadyPrompted = context.globalState
+        ? Boolean(context.globalState.get('bambuStatus.wizardPrompted'))
+        : false;
+      if (!alreadyPrompted) {
+        if (context.globalState) {
+          void context.globalState.update('bambuStatus.wizardPrompted', true);
+        }
+        void vscode.window
+          .showInformationMessage(
+            'Bambu Lab Printer Status Bar chưa được cấu hình. Mở Setup Wizard để tự động quét máy in trong mạng LAN?',
+            'Mở Setup Wizard',
+            'Để sau',
+          )
+          .then((choice) => {
+            if (choice === 'Mở Setup Wizard') {
+              void vscode.commands.executeCommand('bambuStatus.setupWizard');
+            }
+          });
+      }
+      return;
+    }
+
+    if (context.globalState && !context.globalState.get('bambuStatus.wizardCompleted')) {
+      void context.globalState.update('bambuStatus.wizardCompleted', true);
+    }
+
     // Background one-shot SSDP query to enrich friendly name & firmware (and find IP if missing)
     void discoverPrintersSsdp(printerCfg.serial, 3500).then((found) => {
       if (!client || found.length === 0) return;
@@ -323,6 +378,21 @@ function activate(context) {
   startClient();
 
   context.subscriptions.push(
+    vscode.commands.registerCommand('bambuStatus.setupWizard', async () => {
+      await runSetupWizard(context, {
+        onSaved: (saved) => {
+          if (client) {
+            client.updateConfig(resolvePrinterConfig(saved));
+          }
+          createStatusBar();
+          if (client) {
+            lastSnapshot = client.getSnapshot();
+            applySnapshot(lastSnapshot);
+          }
+        },
+      });
+    }),
+
     vscode.commands.registerCommand('bambuStatus.refresh', () => {
       if (!client) return;
       const settings = readSettings();
@@ -408,6 +478,7 @@ function activate(context) {
       items.push(
         { label: '$(refresh) Làm mới ngay (pushall)', description: 'Kết nối trực tiếp LAN MQTT (0 token)', action: 'refresh' },
         { label: '$(radio-tower) Quét lại IP máy in qua LAN (SSDP)', description: 'Dùng khi router đổi IP máy in', action: 'rediscover' },
+        { label: '$(tools) Setup Wizard (Cài đặt lần đầu / Đổi máy in)', description: 'Quét LAN, nhập Access Code & test kết nối', action: 'wizard' },
         { label: '$(gear) Cài đặt thanh trạng thái', description: 'Mở Settings: bambuStatus', action: 'settings' },
       );
 
@@ -420,6 +491,8 @@ function activate(context) {
         await vscode.commands.executeCommand('bambuStatus.refresh');
       } else if (picked?.action === 'rediscover') {
         await vscode.commands.executeCommand('bambuStatus.rediscover');
+      } else if (picked?.action === 'wizard') {
+        await vscode.commands.executeCommand('bambuStatus.setupWizard');
       } else if (picked?.action === 'settings') {
         await vscode.commands.executeCommand('workbench.action.openSettings', 'bambuStatus');
       }
