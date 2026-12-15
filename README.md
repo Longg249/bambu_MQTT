@@ -78,16 +78,16 @@ Sợi nhựa:   PETG (Cuộn ngoài)
 
 ### Cách 1: Cài trực tiếp từ file `.vsix` *(Khuyên dùng)*
 
-Tải file `bambu-printer-statusbar-2.0.2.vsix` tại trang [Releases mới nhất](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy:
+Tải file `bambu-printer-statusbar-2.0.3.vsix` tại trang [Releases mới nhất](https://github.com/Longg249/bambu_MQTT/releases/latest), sau đó chạy:
 
 **Antigravity IDE (Windows PowerShell):**
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-2.0.2.vsix --force
+& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension bambu-printer-statusbar-2.0.3.vsix --force
 ```
 
 **VS Code:**
 ```bash
-code --install-extension bambu-printer-statusbar-2.0.2.vsix --force
+code --install-extension bambu-printer-statusbar-2.0.3.vsix --force
 ```
 
 ### Cách 2: Tự build & cài từ mã nguồn
@@ -109,7 +109,22 @@ Khi mở IDE lần đầu mà chưa có cấu hình, thanh trạng thái sẽ hi
 1. **Chọn chế độ kết nối:** `Auto (LAN + Cloud)`, `Chỉ LAN`, hoặc `Chỉ Bambu Cloud`.
 2. **Đăng nhập Bambu Cloud** *(nếu chọn Auto hoặc Cloud)*: hỗ trợ Email + Mật khẩu (kèm mã xác thực Email 6 số / 2FA) hoặc dán trực tiếp Cloud Access Token.
 3. **Chọn máy in:** tự gộp danh sách máy in tìm được qua **SSDP LAN**, **Bambu Cloud**, `BambuStudio.conf` và `mcp_config.json` (hoặc nhập thủ công).
-4. **Kiểm tra kết nối trực tiếp & lưu:** test TLS MQTT thực tế, hiện nhiệt độ/trạng thái ngay trong Wizard, rồi lưu vào User Settings.
+4. **Kiểm tra kết nối trực tiếp & công cụ gửi in:** test TLS MQTT thực tế, tự kiểm tra **Bambu Studio / OrcaSlicer** và **Bambu Connect** (gợi ý link tải nếu chưa cài), rồi lưu vào User Settings.
+
+---
+
+## Cài thêm Bambu Connect *(Khuyên dùng cho firmware `01.08.05+` & giữ Bambu Handy / Cloud)*
+
+Từ firmware **`01.08.05+` / `01.09.00.00`**, Bambu Lab chặn lệnh bắt đầu in MQTT từ phần mềm bên thứ 3 (trả về lỗi `HMS 0500-0500-0001-0007`) trừ khi bạn bật **LAN Only Mode + Developer Mode** (nhưng bật LAN Only sẽ tạm ngắt app **Bambu Handy** và **Bambu Cloud**).
+
+Để **giữ nguyên Bambu Handy & Bambu Cloud** khi mang máy ra ngoài mà vẫn gửi in nhanh từ Antigravity / VS Code:
+
+1. Tải và cài **[Bambu Connect](https://wiki.bambulab.com/en/software/bambu-connect)** *(app chính chủ cực nhẹ của Bambu Lab cho Windows / macOS)*.
+2. Mở **Bambu Connect** lần đầu và đăng nhập tài khoản Bambu Lab (để đăng ký giao thức `bambu-connect://` và nhận diện máy in).
+3. Trong Antigravity / VS Code, chạy lại **Setup Wizard** *(hoặc mở menu **Gửi in**)* — `Bambu-Vscode` sẽ tự động phát hiện Bambu Connect và hiện nút **`Gửi sang Bambu Connect`**.
+4. Sau khi slice xong `.gcode.3mf`, chọn **`Gửi sang Bambu Connect`** → hộp thoại gửi in gọn nhẹ sẽ bật lên để bấm **Print** ngay qua LAN/Cloud chính chủ (**không dính lỗi `HMS 0500`**, không cần bật LAN Only).
+
+> **Không muốn cài thêm Bambu Connect?** Bạn vẫn có thể chọn **`Chỉ upload lên thẻ nhớ SD máy in (FTPS)`** (rồi bấm In trên màn hình máy in) hoặc **`Mở trong Bambu Studio`**.
 
 <details>
 <summary>Cách tìm IP LAN, Serial và Access Code trên máy in</summary>
@@ -141,7 +156,8 @@ Khi mở IDE lần đầu mà chưa có cấu hình, thanh trạng thái sẽ hi
 | `Bambu Printer: Slice file (.stl / .3mf)` | Slice ra `.gcode.3mf` kèm báo cáo thời gian in & lượng nhựa |
 | `Bambu Printer: Gửi file .3mf lên máy in...` | Upload FTPS / In trực tiếp qua LAN / Mở trong Bambu Studio |
 | `Bambu Printer: Mở trong Bambu Studio / OrcaSlicer` | Mở nhanh file `.stl`/`.3mf` trong giao diện slicer |
-| `Bambu Printer: Setup Wizard (Cài đặt lần đầu)` | Mở trình hướng dẫn cài đặt / đổi máy in |
+| `Bambu Printer: Xoá cảnh báo HMS (Clear HMS)` | Gửi lệnh `clean_print_error` để xoá cảnh báo HMS trên máy in |
+| `Bambu Printer: Setup Wizard (Cài đặt lần đầu)` | Mở trình hướng dẫn cài đặt / đổi máy in (kèm kiểm tra Bambu Connect) |
 | `Bambu Printer: Đăng nhập Bambu Cloud` | Đăng nhập hoặc cập nhật token Bambu Cloud |
 | `Bambu Printer: Đăng xuất Bambu Cloud` | Xoá token Bambu Cloud khỏi `SecretStorage` |
 | `Bambu Printer: Chuyển chế độ kết nối (Auto / LAN / Cloud)` | Chuyển nhanh kênh kết nối |

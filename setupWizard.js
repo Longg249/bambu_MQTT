@@ -20,6 +20,8 @@ const {
   loginWithTfaCode,
   fetchCloudDevices,
 } = require('./bambuCloud');
+const { discoverSlicer } = require('./bambuSlicer');
+const { detectBambuConnect, BAMBU_CONNECT_DOCS_URL } = require('./printWorkflow');
 
 const WIZARD_TITLE = 'Bambu Lab Status Bar — Setup Wizard';
 const CLOUD_SECRET_KEY = 'bambuStatus.cloudSession';
@@ -875,9 +877,7 @@ async function runSetupWizard(context, options = {}) {
         notifyOnFinish,
       };
       await saveSettings(finalValues, cloudSession, context, options);
-      void vscode.window.showInformationMessage(
-        `Đã cài đặt xong Bambu Lab ${formatModelLabel(model)}! ${summaryText}`,
-      );
+      await checkPrintToolsAfterSetup(finalValues, summaryText);
       return true;
     }
 
@@ -929,14 +929,60 @@ async function runSetupWizard(context, options = {}) {
         notifyOnFinish: currentSettings.notifyOnFinish,
       };
       await saveSettings(finalValues, cloudSession, context, options);
-      void vscode.window.showInformationMessage(
-        `Đã lưu cấu hình Bambu Lab ${formatModelLabel(model)}. Thanh trạng thái sẽ tự kết nối khi máy in trực tuyến.`,
-      );
+      await checkPrintToolsAfterSetup(finalValues, 'Đã lưu cấu hình — sẽ tự kết nối khi máy in trực tuyến.');
       return true;
     }
 
     forceAskCredentials = true;
   }
+}
+
+async function checkPrintToolsAfterSetup(values, summaryText) {
+  const slicer = discoverSlicer(String(vscode.workspace.getConfiguration('bambuStatus').get('slicerPath', '') || '').trim());
+  const connect = detectBambuConnect();
+  const modelLabel = formatModelLabel(values.model);
+
+  if (connect.installed) {
+    const toolsInfo = [
+      slicer ? `Slicer: ${slicer.displayName}` : 'Chưa thấy Slicer',
+      'Bambu Connect: Đã cài',
+    ].join(' · ');
+    void vscode.window.showInformationMessage(
+      `Đã cài đặt xong Bambu Lab ${modelLabel}! ${summaryText} (${toolsInfo})`,
+    );
+    return;
+  }
+
+  // Bambu Connect not detected: offer quick check / download guide right inside Setup Wizard
+  const pick = await vscode.window.showQuickPick(
+    [
+      {
+        label: '$(link-external) Tải & cài Bambu Connect (Chính chủ Bambu Lab — khuyên dùng)',
+        description: 'Gửi in 1-click mà vẫn giữ Bambu Cloud + Bambu Handy, không cần Developer Mode',
+        detail: `Slicer: ${slicer ? slicer.displayName : 'Chưa phát hiện'} · Bambu Connect: Chưa cài (${BAMBU_CONNECT_DOCS_URL})`,
+        action: 'download_connect',
+      },
+      {
+        label: '$(check) Hoàn tất — bỏ qua bước cài Bambu Connect',
+        description: 'Vẫn xem trạng thái live, slice, upload thẻ SD hoặc mở trong Bambu Studio bình thường',
+        detail: `${summaryText}`,
+        action: 'done',
+      },
+    ],
+    {
+      title: `${WIZARD_TITLE} — Kiểm tra Bambu Connect (tuỳ chọn cho firmware mới)`,
+      placeHolder: 'Chưa phát hiện Bambu Connect trên máy — firmware 01.08.05+ cần Bambu Connect hoặc Developer Mode để gửi lệnh in trực tiếp',
+      ignoreFocusOut: true,
+    },
+  );
+
+  if (pick && pick.action === 'download_connect') {
+    await vscode.env.openExternal(vscode.Uri.parse(BAMBU_CONNECT_DOCS_URL));
+  }
+
+  void vscode.window.showInformationMessage(
+    `Đã cài đặt xong Bambu Lab ${modelLabel}! ${summaryText}`,
+  );
 }
 
 async function saveSettings(values, cloudSession, context, options) {

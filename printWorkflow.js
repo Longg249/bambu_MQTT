@@ -1,8 +1,9 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const vscode = require('vscode');
 const {
   BED_TYPE_OPTIONS,
@@ -102,20 +103,58 @@ function getSlicerOrNotify() {
   return slicer;
 }
 
-function isBambuConnectInstalled() {
+const BAMBU_CONNECT_DOCS_URL = 'https://wiki.bambulab.com/en/software/bambu-connect';
+
+/**
+ * Detects whether Bambu Connect is installed (checks standard paths + Windows URL scheme registry).
+ * Returns { installed: boolean, path: string }.
+ */
+function detectBambuConnect() {
   if (process.platform === 'darwin') {
-    return fs.existsSync('/Applications/Bambu Connect.app');
+    const macPaths = [
+      '/Applications/Bambu Connect.app',
+      path.join(os.homedir(), 'Applications', 'Bambu Connect.app'),
+    ];
+    for (const p of macPaths) {
+      if (fs.existsSync(p)) return { installed: true, path: p };
+    }
+    return { installed: false, path: '' };
   }
+
   if (process.platform === 'win32') {
     const localApp = process.env.LOCALAPPDATA || '';
     const pf = process.env.ProgramFiles || 'C:\\Program Files';
-    return [
+    const winPaths = [
       path.join(localApp, 'Programs', 'bambu-connect', 'Bambu Connect.exe'),
       path.join(localApp, 'Programs', 'Bambu Connect', 'Bambu Connect.exe'),
+      path.join(localApp, 'bambu-connect', 'Bambu Connect.exe'),
       path.join(pf, 'Bambu Connect', 'Bambu Connect.exe'),
-    ].some((p) => p && fs.existsSync(p));
+    ];
+    for (const p of winPaths) {
+      if (p && fs.existsSync(p)) return { installed: true, path: p };
+    }
+    // Check registered bambu-connect:// URL protocol handler (covers any custom install directory)
+    for (const key of ['HKCU\\Software\\Classes\\bambu-connect', 'HKCR\\bambu-connect']) {
+      try {
+        execFileSync('reg', ['query', key], { windowsHide: true, stdio: 'ignore', timeout: 2000 });
+        return { installed: true, path: 'bambu-connect://' };
+      } catch {
+        // Key not registered
+      }
+    }
+    return { installed: false, path: '' };
   }
-  return false;
+
+  // Linux
+  const linuxPaths = ['/usr/bin/bambu-connect', '/usr/local/bin/bambu-connect', '/opt/Bambu Connect/bambu-connect'];
+  for (const p of linuxPaths) {
+    if (fs.existsSync(p)) return { installed: true, path: p };
+  }
+  return { installed: false, path: '' };
+}
+
+function isBambuConnectInstalled() {
+  return detectBambuConnect().installed;
 }
 
 async function openFileInBambuConnect(filePath) {
@@ -732,14 +771,17 @@ async function runPrintFlow(uriArg, context, client, opts = {}) {
   if (outcome.status === 'auth_rejected') {
     const btns = [];
     if (hasBambuConnect) btns.push('Mở bằng Bambu Connect');
+    else btns.push('Tải Bambu Connect');
     if (slicer) btns.push(`Mở trong ${slicer.displayName}`);
     btns.push('Xoá cảnh báo HMS');
     const pick = await vscode.window.showWarningMessage(
-      `Firmware máy in từ chối lệnh in MQTT từ bên thứ 3 (HMS 0500-0500-0001-0007). File "${target.remoteFileName}" ĐÃ upload sẵn vào thẻ nhớ SD — bạn có thể bấm In trên màn hình máy in hoặc gửi qua Bambu Studio / Bambu Connect.`,
+      `Firmware máy in từ chối lệnh in MQTT từ bên thứ 3 (HMS 0500-0500-0001-0007). File "${target.remoteFileName}" ĐÃ upload sẵn vào thẻ nhớ SD — bạn có thể bấm In trên màn hình máy in hoặc gửi qua Bambu Connect / Bambu Studio.`,
       ...btns,
     );
     if (pick === 'Mở bằng Bambu Connect') {
       await openFileInBambuConnect(filePath);
+    } else if (pick === 'Tải Bambu Connect') {
+      await vscode.env.openExternal(vscode.Uri.parse(BAMBU_CONNECT_DOCS_URL));
     } else if (pick === 'Xoá cảnh báo HMS') {
       await runClearHms(client);
     } else if (pick && slicer) {
@@ -811,6 +853,10 @@ async function runClearHms(client) {
 }
 
 module.exports = {
+  BAMBU_CONNECT_DOCS_URL,
+  detectBambuConnect,
+  isBambuConnectInstalled,
+  openFileInBambuConnect,
   runSliceFlow,
   runPrintFlow,
   runOpenInSlicer,
